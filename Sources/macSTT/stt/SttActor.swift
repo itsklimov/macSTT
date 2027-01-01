@@ -233,10 +233,13 @@ struct HeardAudio: Sendable {
         return 20 * log10(Double(max(loudest, 1e-6)))
     }
 
-    /// The recognizer invents words such as "Yeah" for a few seconds of room noise, which an accidental
-    /// double press records. Longer or louder audio always reaches it.
-    static func isOnlyRoomNoise(_ samples: [Float]) -> Bool {
-        samples.count < 4 * sampleRate && loudness(of: samples) < -45
+    /// The recognizer hears one of these words in a few seconds of room noise, which an accidental double
+    /// press records. Any other word is real speech, even when it is this quiet.
+    static func isInvented(_ text: String, from samples: [Float]) -> Bool {
+        let inventedWords: Set = ["yeah", "okay", "mm", "mm-hmm", "hmm", "uh", "um"]
+        return inventedWords.contains(text.lowercased().trimmingCharacters(in: .punctuationCharacters))
+            && samples.count < 4 * sampleRate
+            && loudness(of: samples) < -45
     }
 
     /// Drops everything heard after `cutoff` and returns how many seconds that was.
@@ -654,12 +657,17 @@ actor SttActor {
 
     // MARK: - Model management
 
-    /// A load usually fails because the Mac is offline, so it repeats until it succeeds or another load replaces it.
+    /// A download usually fails because the Mac is offline, so it repeats until it succeeds or another load
+    /// replaces it. Files that are complete but do not load will not load next time either.
     private func handleLoadFailure(_ error: Error, attempt: Int = 1) {
-        let delay = min(15 * attempt, 60)
-        logger.error("Model load failed (attempt \(attempt)), next attempt in \(delay) s: \(error)")
         setStatus(.error(error.localizedDescription))
+        guard !AsrModels.modelsExist(at: Self.modelsDirectory(for: language), version: language.modelVersion) else {
+            logger.error("Model load failed: \(error)")
+            return
+        }
 
+        let delay = min(15 * attempt, 60)
+        logger.error("Model download failed (attempt \(attempt)), next attempt in \(delay) s: \(error)")
         let generation = loadGeneration
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -807,6 +815,7 @@ actor SttActor {
         if let batch = drainCapturedAudioForFinalization(reason: reason, stoppedAt: stoppedAt) {
             startFinalization(batch)
         }
+        prepareRecorder()
     }
 
     /// Opens the default microphone without using it, so the next capture starts right away.
@@ -854,11 +863,13 @@ actor SttActor {
             "Recorded \(String(format: "%.2f", Double(heard.samples.count) / Double(HeardAudio.sampleRate))) s from \"\(recorder.device.name)\": first audio \(firstAudio), trimmed \(Int(trimmed * 1000)) ms"
         )
         capturedSamples += heard.samples
+        if heard.start == nil {
+            // The session may be stale, so the next capture must not reuse it.
+            self.recorder = nil
+        }
     }
 
     func commitTranscription(_ finalText: String) async {
-        guard !finalText.isEmpty else { return }
-
         do {
             try environment.typeTextAtCursor(finalText)
         } catch {
@@ -1007,14 +1018,15 @@ actor SttActor {
             Double(batch.samples.count) / Double(HeardAudio.sampleRate),
             HeardAudio.loudness(of: batch.samples)
         )
-        guard !HeardAudio.isOnlyRoomNoise(batch.samples) else {
-            logger.info("Nothing was said in \(audio)")
-            return
-        }
 
         do {
             let finalText = try await transcribe(batch)
             let transcribedAt = DispatchTime.now()
+            guard !finalText.isEmpty, !HeardAudio.isInvented(finalText, from: batch.samples) else {
+                logger.info("Nothing was said in \(audio)")
+                feedbackSoundPlayer.play(.captureRejected)
+                return
+            }
             await commitTranscription(finalText)
             logger.info(
                 "Transcribed \(audio), on \(batch.backend.displayName) in \(transcribedAt.milliseconds(since: startedAt)) ms: \(finalText.count) characters, done \(DispatchTime.now().milliseconds(since: batch.stoppedAt)) ms after stop"

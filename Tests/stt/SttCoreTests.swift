@@ -152,15 +152,15 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(heard.samples.isEmpty)
 }
 
-@Test func onlyShortQuietRecordingsCountAsRoomNoise() {
+@Test func onlyFillerWordsFromShortRoomNoiseCountAsInvented() {
     let second = HeardAudio.sampleRate
     let roomNoise = (0..<second).map { $0.isMultiple(of: 2) ? Float(0.003) : -0.003 }
     let quietWord = [Float](repeating: 0.02, count: second / 10)
 
-    #expect(HeardAudio.isOnlyRoomNoise(roomNoise))
-    #expect(HeardAudio.isOnlyRoomNoise([]))
-    #expect(!HeardAudio.isOnlyRoomNoise(roomNoise + quietWord + roomNoise))
-    #expect(!HeardAudio.isOnlyRoomNoise(roomNoise + roomNoise + roomNoise + roomNoise))
+    #expect(HeardAudio.isInvented("Mm-hmm.", from: roomNoise))
+    #expect(!HeardAudio.isInvented("Send it.", from: roomNoise))
+    #expect(!HeardAudio.isInvented("Yeah.", from: roomNoise + quietWord + roomNoise))
+    #expect(!HeardAudio.isInvented("Yeah.", from: roomNoise + roomNoise + roomNoise + roomNoise))
 }
 
 @Test func captureStopReasonOnlyFinalizesOnExplicitStop() {

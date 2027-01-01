@@ -44,6 +44,7 @@ private final class ListenerRegistrationRecorder: @unchecked Sendable {
 
 private final class TriggerCountBox: @unchecked Sendable {
     var value = 0
+    var pressedAt: DispatchTime?
 }
 
 private final class AccessStateBox: @unchecked Sendable {
@@ -73,16 +74,19 @@ private final class AccessStateBox: @unchecked Sendable {
 
 @Test func triggerMonitorConsumesMouseTriggerAndFiresHandler() {
     let triggerCount = TriggerCountBox()
-    let monitor = TriggerMonitor(triggers: [.mouseButton(3)]) { _ in
+    let monitor = TriggerMonitor(triggers: [.mouseButton(3)]) { pressedAt in
         triggerCount.value += 1
+        triggerCount.pressedAt = pressedAt
     }
 
     let result = monitor.handleInputEvent(
         type: .otherMouseDown,
-        buttonNumber: 3
+        buttonNumber: 3,
+        pressedAt: DispatchTime(uptimeNanoseconds: 1_000)
     )
 
     #expect(result == .consume)
+    #expect(triggerCount.pressedAt == DispatchTime(uptimeNanoseconds: 1_000))
     #expect(triggerCount.value == 1)
 }
 

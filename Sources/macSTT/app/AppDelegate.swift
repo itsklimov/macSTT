@@ -509,11 +509,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController?.refreshLaunchAtLoginState()
     }
 
+    /// Lets a transcription in progress reach the cursor before the app quits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let actor = sttActor else { return .terminateNow }
+        stopTriggerMonitor()
+        Task {
+            await actor.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         permissionObserverTask?.cancel()
         permissionObserverTask = nil
         statusItemController?.shutdown()
-        stopTriggerMonitor()
         AppRunMarker.end()
         logger.info("Quit")
         LogFile.shared.flush()
