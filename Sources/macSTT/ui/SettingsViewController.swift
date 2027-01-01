@@ -195,8 +195,17 @@ final class SettingsViewController: NSViewController {
         super.viewDidLoad()
         startStatusTask()
         startPermissionTask()
-        startPermissionRefreshTask()
         startPendingTranscriptTask()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        startPermissionRefreshTask()
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        permissionRefreshTask?.cancel()
     }
 
     deinit {
@@ -304,10 +313,7 @@ final class SettingsViewController: NSViewController {
     private func startStatusTask() {
         statusTask?.cancel()
         statusTask = Task { @MainActor [weak self, sttActor] in
-            let current = await sttActor.currentStatus
-            self?.applyStatus(current)
-
-            for await status in sttActor.statusUpdates {
+            for await status in await sttActor.statusUpdates() {
                 guard !Task.isCancelled else { break }
                 self?.applyStatus(status)
             }
@@ -317,10 +323,7 @@ final class SettingsViewController: NSViewController {
     private func startPermissionTask() {
         permissionTask?.cancel()
         permissionTask = Task { @MainActor [weak self, sttActor] in
-            let current = await sttActor.currentPermissions
-            self?.applyPermissions(current)
-
-            for await permissions in sttActor.permissionUpdates {
+            for await permissions in await sttActor.permissionUpdates() {
                 guard !Task.isCancelled else { break }
                 self?.applyPermissions(permissions)
             }
@@ -345,10 +348,7 @@ final class SettingsViewController: NSViewController {
     private func startPendingTranscriptTask() {
         pendingTranscriptTask?.cancel()
         pendingTranscriptTask = Task { @MainActor [weak self, sttActor] in
-            let current = await sttActor.currentPendingTranscript
-            self?.applyPendingTranscript(current)
-
-            for await pendingTranscript in sttActor.pendingTranscriptUpdates {
+            for await pendingTranscript in await sttActor.pendingTranscriptUpdates() {
                 guard !Task.isCancelled else { break }
                 self?.applyPendingTranscript(pendingTranscript)
             }

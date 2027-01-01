@@ -567,7 +567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionObserverTask = Task { @MainActor [weak self, actor] in
             var previousPermissions = await actor.currentPermissions
 
-            for await permissions in actor.permissionUpdates {
+            for await permissions in await actor.permissionUpdates() {
                 guard !Task.isCancelled else { break }
                 let shouldPromptForRelaunch = AppPermissionRelaunchPrompt.shouldPrompt(
                     previous: previousPermissions,

@@ -104,7 +104,6 @@ struct SttEnvironment: Sendable {
 
 enum CaptureStopReason: Sendable {
     case userStop
-    case internalRestart
     case shutdown
     case languageSwitch
 
@@ -116,8 +115,6 @@ enum CaptureStopReason: Sendable {
         switch self {
         case .userStop:
             "user stop"
-        case .internalRestart:
-            "internal restart"
         case .shutdown:
             "shutdown"
         case .languageSwitch:
@@ -168,78 +165,128 @@ private final class FeedbackSoundPlayer {
     }
 }
 
-private actor BatchAsrRuntime {
-    private let manager = AsrManager()
+/// AsyncStream hands each element to a single iterator, so every observer needs its own stream.
+private struct Broadcast<Value: Sendable> {
+    private(set) var value: Value
+    private var continuations: [AsyncStream<Value>.Continuation] = []
 
-    func loadModels(_ models: AsrModels) async throws {
-        try await manager.loadModels(models)
+    init(_ value: Value) {
+        self.value = value
     }
 
-    func transcribe(_ samples: [Float]) async throws -> String {
-        let result = try await manager.transcribe(samples, source: .microphone)
-        return result.text
+    /// Yields the current value first, then the latest change.
+    mutating func subscribe() -> AsyncStream<Value> {
+        let (stream, continuation) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        continuation.yield(value)
+        continuations.append(continuation)
+        return stream
     }
 
-    func cleanup() async {
-        await manager.cleanup()
+    mutating func send(_ newValue: Value) {
+        value = newValue
+        continuations.removeAll { continuation in
+            if case .terminated = continuation.yield(newValue) { return true }
+            return false
+        }
+    }
+
+    func finish() {
+        continuations.forEach { $0.finish() }
+    }
+}
+
+/// Records the default microphone as 16 kHz mono.
+///
+/// AVAudioEngine is avoided on purpose: its input node runs on a private aggregate of the microphone and
+/// the speakers, which starts slower and crashed CoreAudio's IO thread on stop.
+private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "com.wixfi.stt.microphone", qos: .userInitiated)
+    // Touched only on `queue`.
+    private var samples: [Float] = []
+
+    func start() throws {
+        guard let device = AVCaptureDevice.default(for: .audio) else {
+            throw SttError.microphoneUnavailable
+        }
+
+        let input = try AVCaptureDeviceInput(device: device)
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: SttActor.sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        output.setSampleBufferDelegate(self, queue: queue)
+
+        guard session.canAddInput(input), session.canAddOutput(output) else {
+            throw SttError.microphoneUnavailable
+        }
+        session.addInput(input)
+        session.addOutput(output)
+        session.startRunning()
+
+        guard session.isRunning else {
+            throw SttError.microphoneUnavailable
+        }
+    }
+
+    func stop() -> [Float] {
+        session.stopRunning()
+        return queue.sync { samples }
+    }
+
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        try? sampleBuffer.dataBuffer?.withContiguousStorage { bytes in
+            samples.append(contentsOf: bytes.bindMemory(to: Float.self))
+        }
     }
 }
 
 actor SttActor {
-    // 512 frames keeps callback cadence close to 10 ms on 48 kHz input without pushing CPU too hard.
-    private static let captureTapBufferSize: AVAudioFrameCount = 512
-
-    private enum CaptureMode: Sendable, Equatable {
-        case idle
-        case capturing
-        case finalizingUserStop
-    }
+    fileprivate static let sampleRate = 16_000
 
     private struct FinalizedCaptureBatch: Sendable {
         let samples: [Float]
+        // Holds the recognizer it was recorded for, so a model swap cannot change it mid-transcription.
+        let recognizer: AsrManager?
         let backend: SttModelBackend
     }
 
-    let statusUpdates: AsyncStream<SttStatus>
-    let permissionUpdates: AsyncStream<PermissionSnapshot>
-    let pendingTranscriptUpdates: AsyncStream<PendingTranscript?>
-
     private let logger = Logger(label: "com.wixfi.stt.stt")
     private let monitor: AudioDeviceMonitor
-    private let audioConverter = AudioConverter()
-    private let batchAsrRuntime = BatchAsrRuntime()
     private let feedbackSoundPlayer = FeedbackSoundPlayer()
-    private let statusContinuation: AsyncStream<SttStatus>.Continuation
-    private let permissionContinuation: AsyncStream<PermissionSnapshot>.Continuation
-    private let pendingTranscriptContinuation: AsyncStream<PendingTranscript?>.Continuation
     private let environment: SttEnvironment
 
-    private var engine: AVAudioEngine?
-    private var models: AsrModels?
+    private var recorder: MicrophoneRecorder?
+    private var recognizer: AsrManager?
     private var language: SttLanguage
     private var currentDeviceId: AudioDeviceID?
 
-    private var bufferContinuation: AsyncStream<AVAudioPCMBuffer>.Continuation?
-    private var forwardingTask: Task<Void, Never>?
     private var monitorTask: Task<Void, Never>?
     private var notificationTask: Task<Void, Never>?
     private var clamshellCheckTask: Task<Void, Never>?
     private var aneUpgradeTask: Task<Void, Never>?
-    private var userStopFinalizationTask: Task<Void, Never>?
+    private var finalizationTask: Task<Void, Never>?
 
-    var isCurrentlyCapturing: Bool { captureMode == .capturing }
-    var currentStatus: SttStatus { status }
-    var currentPermissions: PermissionSnapshot { permissions }
-    var currentPendingTranscript: PendingTranscript? { pendingTranscript }
+    var currentStatus: SttStatus { status.value }
+    var currentPermissions: PermissionSnapshot { permissions.value }
+    var currentPendingTranscript: PendingTranscript? { pendingTranscript.value }
 
-    private var status: SttStatus = .idle(detail: "Waiting to prepare")
-    private var permissions: PermissionSnapshot
-    private var pendingTranscript: PendingTranscript?
-    private var captureMode: CaptureMode = .idle
+    private var status = Broadcast(SttStatus.idle(detail: "Waiting to prepare"))
+    private var permissions: Broadcast<PermissionSnapshot>
+    private var pendingTranscript: Broadcast<PendingTranscript?>
+    private(set) var isCurrentlyCapturing = false
     private var isRestarting = false
     private var modelBackend: SttModelBackend = .cpu
     private var capturedSamples: [Float] = []
-    private var captureProcessingError: Error?
 
     static func modelsDirectory(for language: SttLanguage) -> URL {
         let appSupport = FileManager.default.urls(
@@ -255,31 +302,18 @@ actor SttActor {
         self.monitor = AudioDeviceMonitor()
         self.language = language
         self.environment = environment
-        self.permissions = environment.permissionSnapshot()
-        self.pendingTranscript = environment.loadPendingTranscript()
-
-        let (statusStream, statusCont) = AsyncStream<SttStatus>.makeStream(
-            bufferingPolicy: .bufferingNewest(1)
-        )
-        let (permissionStream, permissionCont) = AsyncStream<PermissionSnapshot>.makeStream(
-            bufferingPolicy: .bufferingNewest(1)
-        )
-        let (pendingTranscriptStream, pendingTranscriptCont) = AsyncStream<PendingTranscript?>.makeStream(
-            bufferingPolicy: .bufferingNewest(1)
-        )
-        self.statusUpdates = statusStream
-        self.permissionUpdates = permissionStream
-        self.pendingTranscriptUpdates = pendingTranscriptStream
-        self.statusContinuation = statusCont
-        self.permissionContinuation = permissionCont
-        self.pendingTranscriptContinuation = pendingTranscriptCont
+        self.permissions = Broadcast(environment.permissionSnapshot())
+        self.pendingTranscript = Broadcast(environment.loadPendingTranscript())
     }
 
     // MARK: - Status
 
+    func statusUpdates() -> AsyncStream<SttStatus> { status.subscribe() }
+    func permissionUpdates() -> AsyncStream<PermissionSnapshot> { permissions.subscribe() }
+    func pendingTranscriptUpdates() -> AsyncStream<PendingTranscript?> { pendingTranscript.subscribe() }
+
     private func setStatus(_ newStatus: SttStatus) {
-        status = newStatus
-        statusContinuation.yield(newStatus)
+        status.send(newStatus)
     }
 
     private func setPreparingStatus(_ phase: SttPreparationPhase) {
@@ -293,12 +327,11 @@ actor SttActor {
     @discardableResult
     func refreshPermissionState() -> PermissionSnapshot {
         let snapshot = environment.permissionSnapshot()
-        guard snapshot != permissions else {
-            return permissions
+        guard snapshot != permissions.value else {
+            return snapshot
         }
 
-        permissions = snapshot
-        permissionContinuation.yield(snapshot)
+        permissions.send(snapshot)
         return snapshot
     }
 
@@ -316,17 +349,16 @@ actor SttActor {
         setPendingTranscript(nil)
     }
 
-    private func setPendingTranscript(_ pendingTranscript: PendingTranscript?) {
-        self.pendingTranscript = pendingTranscript
-        environment.savePendingTranscript(pendingTranscript)
-        pendingTranscriptContinuation.yield(pendingTranscript)
+    private func setPendingTranscript(_ newTranscript: PendingTranscript?) {
+        environment.savePendingTranscript(newTranscript)
+        pendingTranscript.send(newTranscript)
     }
 
     // MARK: - Lifecycle
 
     func prepare() async {
-        guard !status.hasLoadedModels else { return }
-        guard !status.isPreparing else { return }
+        guard !currentStatus.hasLoadedModels else { return }
+        guard !currentStatus.isPreparing else { return }
         _ = refreshPermissionState()
         feedbackSoundPlayer.prepare()
 
@@ -342,15 +374,17 @@ actor SttActor {
 
             notificationTask = Task { [weak self] in
                 for await _ in NotificationCenter.default.notifications(
-                    named: .AVAudioEngineConfigurationChange
+                    named: AVCaptureSession.runtimeErrorNotification
                 ) {
                     guard let self else { return }
-                    await self.handleEngineConfigurationChange()
+                    await self.handleCaptureRuntimeError()
                 }
             }
 
             try await downloadAndLoadWithProgress()
             logger.info("STT prepared")
+        } catch is CancellationError {
+            // A language switch replaced this load and now owns the status.
         } catch {
             setStatus(.error(error.localizedDescription))
             logger.error("Failed to prepare STT: \(error)")
@@ -367,63 +401,54 @@ actor SttActor {
             return .blockedByPermissions
         }
 
-        guard status.canStartCapture, captureMode == .idle else {
-            if !status.canStartCapture {
-                logger.info("Models not ready (\(status)), trigger ignored")
-                feedbackSoundPlayer.play(.captureRejected)
-            } else if captureMode == .finalizingUserStop {
-                logger.info("Capture trigger ignored — previous transcription is still finalizing")
-            }
+        guard currentStatus.canStartCapture else {
+            logger.info("Models not ready (\(currentStatus)), trigger ignored")
+            feedbackSoundPlayer.play(.captureRejected)
             return .ignored
         }
-        captureMode = .capturing
-        resetCapturedAudio()
+        guard !isCurrentlyCapturing else { return .ignored }
+
+        capturedSamples.removeAll(keepingCapacity: true)
         switchAwayFromBuiltInIfClamshell()
 
         do {
-            try await startCaptureSession()
+            try startRecorder()
+            isCurrentlyCapturing = true
             startClamshellCheck()
             feedbackSoundPlayer.play(.captureStarted)
             logger.info("Capture started")
             return .started
         } catch {
-            captureMode = .idle
-            clamshellCheckTask?.cancel()
-            clamshellCheckTask = nil
-            let updatedPermissions = refreshPermissionState()
             logger.error("Failed to start capture: \(error)")
-            return updatedPermissions.allGranted ? .ignored : .blockedByPermissions
+            feedbackSoundPlayer.play(.captureRejected)
+            return refreshPermissionState().allGranted ? .ignored : .blockedByPermissions
         }
     }
 
     func endCapture() async {
-        await stopCapturing(reason: .userStop)
+        stopCapturing(reason: .userStop)
         logger.info("Capture stop acknowledged")
     }
 
     func toggleCaptureFromTrigger() async -> CaptureToggleResult {
-        switch captureMode {
-        case .idle:
-            switch await beginCapture() {
-            case .started:
-                return .started
-            case .blockedByPermissions:
-                return .blockedByPermissions
-            case .ignored:
-                return .ignored
-            }
-        case .capturing:
+        if isCurrentlyCapturing {
             await endCapture()
             return .stopped
-        case .finalizingUserStop:
-            logger.info("Trigger ignored — transcription finalization is still running")
+        }
+
+        switch await beginCapture() {
+        case .started:
+            return .started
+        case .blockedByPermissions:
+            return .blockedByPermissions
+        case .ignored:
             return .ignored
         }
     }
 
     func shutdown() async {
-        await stopCapturing(reason: .shutdown)
-        await userStopFinalizationTask?.value
+        stopCapturing(reason: .shutdown)
+        await finalizationTask?.value
 
         aneUpgradeTask?.cancel()
         aneUpgradeTask = nil
@@ -434,31 +459,33 @@ actor SttActor {
         notificationTask = nil
         clamshellCheckTask = nil
 
-        models = nil
-        await batchAsrRuntime.cleanup()
+        recognizer = nil
         await monitor.stopMonitoring()
 
-        statusContinuation.finish()
-        permissionContinuation.finish()
-        pendingTranscriptContinuation.finish()
+        status.finish()
+        permissions.finish()
+        pendingTranscript.finish()
         logger.info("STT shut down")
     }
 
     func switchLanguage(_ newLanguage: SttLanguage) async throws {
         guard newLanguage != language else { return }
 
-        let wasCapturing = captureMode == .capturing
+        let wasCapturing = isCurrentlyCapturing
         if wasCapturing {
-            await stopCapturing(reason: .languageSwitch)
+            stopCapturing(reason: .languageSwitch)
         }
 
         aneUpgradeTask?.cancel()
         aneUpgradeTask = nil
         language = newLanguage
-        models = nil
+        recognizer = nil
 
         do {
             try await downloadAndLoadWithProgress()
+        } catch is CancellationError {
+            // A newer switch replaced this load and now owns the status.
+            return
         } catch {
             setStatus(.error(error.localizedDescription))
             throw error
@@ -549,8 +576,12 @@ actor SttActor {
         config.computeUnits = computeUnits
         logger.info("Loading ASR models (version: \(version), computeUnits: \(computeUnits))...")
         let loadedModels = try await AsrModels.load(from: dir, configuration: config, version: version)
-        try await batchAsrRuntime.loadModels(loadedModels)
-        self.models = loadedModels
+        let newRecognizer = AsrManager()
+        try await newRecognizer.loadModels(loadedModels)
+
+        // The language can change while a load is suspended. A stale load must not replace the newer model.
+        guard version == language.modelVersion else { throw CancellationError() }
+        recognizer = newRecognizer
         logger.info("ASR models loaded")
     }
 
@@ -558,76 +589,42 @@ actor SttActor {
         do {
             try await loadModels(computeUnits: .cpuAndNeuralEngine)
             modelBackend = .neuralEngine
-            if captureMode != .capturing {
-                setReadyStatus()
-            }
             logger.info("Upgraded to ANE models")
+        } catch is CancellationError {
+            // The language changed, so its own load schedules the next upgrade.
         } catch {
-            if captureMode != .capturing {
-                setReadyStatus()
-            }
             logger.error("ANE model load failed, continuing with CPU: \(error)")
         }
     }
 
     // MARK: - Capture session
 
-    private func stopCapturing(reason: CaptureStopReason) async {
-        guard captureMode == .capturing else { return }
+    private func stopCapturing(reason: CaptureStopReason) {
+        guard isCurrentlyCapturing else { return }
+        isCurrentlyCapturing = false
         clamshellCheckTask?.cancel()
         clamshellCheckTask = nil
-        if reason != .userStop {
-            captureMode = .idle
-        } else {
-            captureMode = .finalizingUserStop
-        }
 
-        let finalizedBatch = await stopCaptureSession(reason: reason)
-        if let finalizedBatch {
-            startUserStopFinalization(finalizedBatch)
-        } else if reason == .userStop {
-            captureMode = .idle
+        stopRecorder()
+        if let batch = drainCapturedAudioForFinalization(reason: reason) {
+            startFinalization(batch)
         }
     }
 
-    private func startCaptureSession() async throws {
-        guard let models else {
-            throw SttError.modelsNotLoaded
-        }
-        _ = models
+    private func startRecorder() throws {
+        let newRecorder = MicrophoneRecorder()
+        try newRecorder.start()
+        recorder = newRecorder
 
-        // Buffer bridge: tap -> AsyncStream -> batch capture
-        let (bufferStream, bufCont) = AsyncStream<AVAudioPCMBuffer>.makeStream()
-        self.bufferContinuation = bufCont
-
-        forwardingTask = Task(priority: .userInitiated) { [weak self] in
-            for await buffer in bufferStream {
-                guard let self else { return }
-                await self.captureAudioBuffer(buffer)
-            }
-        }
-
-        try startEngine()
-
-        if let device = AudioDeviceMonitor.getDefaultInputDevice() {
-            currentDeviceId = device.id
-            logger.info("Capturing on device: \"\(device.name)\"")
-        } else {
-            logger.info("Capturing on default input device")
-        }
+        let device = AudioDeviceMonitor.getDefaultInputDevice()
+        currentDeviceId = device?.id
+        logger.info("Capturing on device: \"\(device?.name ?? "default input")\"")
     }
 
-    private func stopCaptureSession(reason: CaptureStopReason) async -> FinalizedCaptureBatch? {
-        stopEngine()
-        logger.info("Engine stopped, finalizing capture...")
-
-        bufferContinuation?.finish()
-        bufferContinuation = nil
-        let forwardingTask = self.forwardingTask
-        self.forwardingTask = nil
-        await forwardingTask?.value
-
-        return drainCapturedAudioForFinalization(reason: reason)
+    private func stopRecorder() {
+        capturedSamples += recorder?.stop() ?? []
+        recorder = nil
+        currentDeviceId = nil
     }
 
     func commitTranscription(_ finalText: String) async {
@@ -636,7 +633,6 @@ actor SttActor {
             return
         }
 
-        logger.info("[FINAL] \(finalText)")
         do {
             try environment.typeTextAtCursor(finalText)
         } catch {
@@ -659,39 +655,10 @@ actor SttActor {
         return error.localizedDescription
     }
 
-    // MARK: - Audio engine
-
-    private func startEngine() throws {
-        let newEngine = AVAudioEngine()
-        self.engine = newEngine
-
-        let inputNode = newEngine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-
-        logger.info("Input format: \(inputFormat.sampleRate)Hz, \(inputFormat.channelCount)ch")
-
-        inputNode.installTap(onBus: 0, bufferSize: Self.captureTapBufferSize, format: inputFormat) {
-            [bufferContinuation] buffer, _ in
-            bufferContinuation?.yield(buffer)
-        }
-
-        newEngine.prepare()
-        try newEngine.start()
-    }
-
-    private func stopEngine() {
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        engine = nil
-        currentDeviceId = nil
-    }
-
     // MARK: - Device change handling
 
     private func handleDeviceChange(_ deviceId: AudioDeviceID) async {
-        guard status.hasLoadedModels else {
+        guard currentStatus.hasLoadedModels else {
             logger.info("Device change ignored — not ready (id: \(deviceId))")
             return
         }
@@ -701,18 +668,18 @@ actor SttActor {
         }
         if let device = AudioDeviceMonitor.getDefaultInputDevice() {
             logger.info(
-                "Device change: \"\(device.name)\" (id:\(device.id), transport:\(device.transport), alive:\(device.isAlive)) — capturing:\(captureMode == .capturing)"
+                "Device change: \"\(device.name)\" (id:\(device.id), transport:\(device.transport), alive:\(device.isAlive)) — capturing:\(isCurrentlyCapturing)"
             )
         }
-        if captureMode == .capturing {
+        if isCurrentlyCapturing {
             await restartCaptureSession()
         }
     }
 
-    private func handleEngineConfigurationChange() async {
-        guard status.hasLoadedModels else { return }
-        logger.info("AVAudioEngine configuration change notification")
-        if captureMode == .capturing {
+    private func handleCaptureRuntimeError() async {
+        guard currentStatus.hasLoadedModels else { return }
+        logger.error("Capture session reported a runtime error")
+        if isCurrentlyCapturing {
             await restartCaptureSession()
         }
     }
@@ -744,7 +711,7 @@ actor SttActor {
             logger.info("Restart skipped — already restarting")
             return
         }
-        guard captureMode == .capturing else {
+        guard isCurrentlyCapturing else {
             logger.info("Restart skipped — capture is no longer active")
             return
         }
@@ -752,116 +719,80 @@ actor SttActor {
         defer { isRestarting = false }
 
         logger.info("Restarting capture session...")
-        _ = await stopCaptureSession(reason: .internalRestart)
+        stopRecorder()
         try? await Task.sleep(for: .milliseconds(100))
-        guard captureMode == .capturing else {
+        guard isCurrentlyCapturing, recorder == nil else {
             logger.info("Restart aborted — capture was stopped during delay")
             return
         }
 
         do {
-            try await startCaptureSession()
+            try startRecorder()
             if let device = AudioDeviceMonitor.getDefaultInputDevice() {
                 logger.info("Restarted on device: \"\(device.name)\" (transport:\(device.transport), alive:\(device.isAlive))")
             }
         } catch {
-            _ = refreshPermissionState()
             logger.error("Failed to restart capture session: \(error)")
-        }
-    }
-
-    private func captureAudioBuffer(_ buffer: AVAudioPCMBuffer) async {
-        guard captureProcessingError == nil else { return }
-
-        do {
-            let samples = try audioConverter.resampleBuffer(buffer)
-            guard !samples.isEmpty else { return }
-            capturedSamples.append(contentsOf: samples)
-        } catch {
-            if captureProcessingError == nil {
-                captureProcessingError = error
-            }
-            logger.error("Audio buffer processing failed: \(error)")
+            feedbackSoundPlayer.play(.captureRejected)
+            stopCapturing(reason: .userStop)
+            _ = refreshPermissionState()
         }
     }
 
     private func drainCapturedAudioForFinalization(reason: CaptureStopReason) -> FinalizedCaptureBatch? {
-        if let captureProcessingError {
-            logger.error("Captured audio processing failed during \(reason.description): \(captureProcessingError)")
-            if reason != .internalRestart {
-                resetCapturedAudio()
-            }
-            return nil
-        }
-
-        switch reason {
-        case .internalRestart:
-            logger.info("Retaining \(capturedSamples.count) captured samples during internal restart")
-            return nil
-        case .shutdown, .languageSwitch:
-            if !capturedSamples.isEmpty {
-                logger.info("Discarded \(capturedSamples.count) captured samples during \(reason.description)")
-            }
-            resetCapturedAudio()
-            return nil
-        case .userStop:
-            break
-        }
-
         let samples = capturedSamples
+        capturedSamples = []
+
+        guard reason.finalizesTranscript else {
+            logger.info("Discarded \(samples.count) captured samples during \(reason.description)")
+            return nil
+        }
         guard !samples.isEmpty else {
-            logger.info("No audio captured in this session")
-            resetCapturedAudio()
+            logger.error("No audio captured in this session")
+            feedbackSoundPlayer.play(.captureRejected)
             return nil
         }
 
-        resetCapturedAudio()
-        return FinalizedCaptureBatch(samples: samples, backend: modelBackend)
+        return FinalizedCaptureBatch(samples: samples, recognizer: recognizer, backend: modelBackend)
     }
 
-    private func startUserStopFinalization(_ finalizedBatch: FinalizedCaptureBatch) {
-        let task = Task(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
-            await self.processUserStopFinalization(finalizedBatch)
-            await self.finishUserStopFinalization()
+    /// Batches are typed in the order they were recorded, and a new capture can start while one is pending.
+    private func startFinalization(_ batch: FinalizedCaptureBatch) {
+        let previous = finalizationTask
+        finalizationTask = Task(priority: .userInitiated) {
+            await previous?.value
+            await self.processFinalization(batch)
         }
-        userStopFinalizationTask = task
     }
 
-    private func processUserStopFinalization(_ finalizedBatch: FinalizedCaptureBatch) async {
-        let durationSeconds = Double(finalizedBatch.samples.count) / 16_000.0
+    private func processFinalization(_ batch: FinalizedCaptureBatch) async {
+        let durationSeconds = Double(batch.samples.count) / Double(Self.sampleRate)
         logger.info(
-            "Transcribing captured batch: \(finalizedBatch.samples.count) samples (~\(String(format: "%.2f", durationSeconds))s) on \(finalizedBatch.backend.displayName)"
+            "Transcribing captured batch: \(batch.samples.count) samples (~\(String(format: "%.2f", durationSeconds))s) on \(batch.backend.displayName)"
         )
 
         do {
-            let finalText = try await transcribeCapturedSamples(finalizedBatch.samples)
-            guard !Task.isCancelled else { return }
+            let finalText = try await transcribe(batch)
             logger.info("ASR batch returned \(finalText.count) chars")
             await commitTranscription(finalText)
         } catch {
             logger.error("Batch transcription failed during user stop: \(error)")
+            feedbackSoundPlayer.play(.captureRejected)
         }
     }
 
-    private func finishUserStopFinalization() {
-        if captureMode == .finalizingUserStop {
-            captureMode = .idle
-        }
-        userStopFinalizationTask = nil
-    }
+    private func transcribe(_ batch: FinalizedCaptureBatch) async throws -> String {
+        // The recognizer rejects anything shorter than one second.
+        let padding = max(0, Self.sampleRate - batch.samples.count)
+        let samples = batch.samples + [Float](repeating: 0, count: padding)
 
-    private func transcribeCapturedSamples(_ samples: [Float]) async throws -> String {
         if let transcribeCapturedSamples = environment.transcribeCapturedSamples {
             return try await transcribeCapturedSamples(samples)
         }
-
-        return try await batchAsrRuntime.transcribe(samples)
-    }
-
-    private func resetCapturedAudio() {
-        capturedSamples.removeAll(keepingCapacity: true)
-        captureProcessingError = nil
+        guard let recognizer = batch.recognizer else {
+            throw SttError.modelsNotLoaded
+        }
+        return try await recognizer.transcribe(samples, source: .microphone).text
     }
 
     #if DEBUG
@@ -871,15 +802,22 @@ actor SttActor {
 
     func finalizeCapturedAudioForTesting(reason: CaptureStopReason) async {
         guard let finalizedBatch = drainCapturedAudioForFinalization(reason: reason) else { return }
-        await processUserStopFinalization(finalizedBatch)
+        await processFinalization(finalizedBatch)
     }
 
-    var capturedSamplesCountForTesting: Int {
-        capturedSamples.count
-    }
     #endif
 }
 
-enum SttError: Error {
+enum SttError: LocalizedError {
     case modelsNotLoaded
+    case microphoneUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .modelsNotLoaded:
+            "Speech models are not loaded."
+        case .microphoneUnavailable:
+            "No microphone is available."
+        }
+    }
 }

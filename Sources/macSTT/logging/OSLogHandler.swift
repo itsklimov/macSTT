@@ -39,7 +39,8 @@ struct OSLogHandler: LogHandler {
         let msg = "\(message)"
         switch level {
         case .trace, .debug: osLogger.debug("\(msg, privacy: .public)")
-        case .info, .notice: osLogger.info("\(msg, privacy: .public)")
+        // .notice is the lowest level macOS keeps on disk, so field failures stay diagnosable.
+        case .info, .notice: osLogger.notice("\(msg, privacy: .public)")
         case .warning: osLogger.warning("\(msg, privacy: .public)")
         case .error, .critical: osLogger.error("\(msg, privacy: .public)")
         }

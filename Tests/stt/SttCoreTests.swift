@@ -143,7 +143,6 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
 
 @Test func captureStopReasonOnlyFinalizesOnExplicitStop() {
     #expect(CaptureStopReason.userStop.finalizesTranscript == true)
-    #expect(CaptureStopReason.internalRestart.finalizesTranscript == false)
     #expect(CaptureStopReason.shutdown.finalizesTranscript == false)
     #expect(CaptureStopReason.languageSwitch.finalizesTranscript == false)
 }
@@ -401,34 +400,28 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(environmentBox.loadPendingTranscript() == expected)
 }
 
-@Test func sttActorRetainsCapturedSamplesAcrossInternalRestart() async {
+@Test func sttActorDeliversEveryPendingTranscriptChangeToEveryObserver() async {
     let environmentBox = SttEnvironmentBox(
         snapshot: PermissionSnapshot(microphone: .granted, accessibility: .granted)
     )
-    let transcriptionBox = BatchTranscriptionBox(result: .success("Restarted transcript"))
     let actor = SttActor(
         environment: SttEnvironment(
             permissionSnapshot: { environmentBox.currentSnapshot() },
             requestMicrophonePermission: { true },
             promptAccessibilityPermission: {},
-            typeTextAtCursor: { environmentBox.recordTypedText($0) },
+            typeTextAtCursor: { _ in throw SyntheticTypingError.accessibilityNotGranted },
             loadPendingTranscript: { environmentBox.loadPendingTranscript() },
-            savePendingTranscript: { environmentBox.savePendingTranscript($0) },
-            transcribeCapturedSamples: { samples in
-                try await transcriptionBox.transcribe(samples)
-            }
+            savePendingTranscript: { environmentBox.savePendingTranscript($0) }
         )
     )
+    var menu = await actor.pendingTranscriptUpdates().makeAsyncIterator()
+    var settings = await actor.pendingTranscriptUpdates().makeAsyncIterator()
+    #expect(await menu.next() == .some(nil))
+    #expect(await settings.next() == .some(nil))
 
-    await actor.appendCapturedSamplesForTesting(Array(repeating: 0.25, count: 16_000))
-    await actor.finalizeCapturedAudioForTesting(reason: .internalRestart)
-    #expect(await actor.capturedSamplesCountForTesting == 16_000)
-
-    await actor.appendCapturedSamplesForTesting(Array(repeating: 0.25, count: 4_000))
-    await actor.finalizeCapturedAudioForTesting(reason: .userStop)
-
-    let transcription = await transcriptionBox.snapshot()
-    #expect(transcription.callCount == 1)
-    #expect(transcription.lastSampleCount == 20_000)
-    #expect(environmentBox.typedTextsSnapshot() == ["Restarted transcript"])
+    for text in ["first", "second"] {
+        await actor.commitTranscription(text)
+        #expect(await menu.next()??.text == text)
+        #expect(await settings.next()??.text == text)
+    }
 }

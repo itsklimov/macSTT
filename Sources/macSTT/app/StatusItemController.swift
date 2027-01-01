@@ -368,10 +368,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private func startStateObservers() {
         statusTask?.cancel()
         statusTask = Task { @MainActor [weak self, sttActor] in
-            self?.currentStatus = await sttActor.currentStatus
-            self?.updateStatusSummary()
-
-            for await status in sttActor.statusUpdates {
+            for await status in await sttActor.statusUpdates() {
                 guard !Task.isCancelled else { break }
                 self?.currentStatus = status
                 self?.updateStatusSummary()
@@ -380,10 +377,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         permissionTask?.cancel()
         permissionTask = Task { @MainActor [weak self, sttActor] in
-            self?.currentPermissions = await sttActor.currentPermissions
-            self?.updateStatusSummary()
-
-            for await permissions in sttActor.permissionUpdates {
+            for await permissions in await sttActor.permissionUpdates() {
                 guard !Task.isCancelled else { break }
                 self?.currentPermissions = permissions
                 self?.updateStatusSummary()
@@ -392,10 +386,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         pendingTranscriptTask?.cancel()
         pendingTranscriptTask = Task { @MainActor [weak self, sttActor] in
-            self?.currentPendingTranscript = await sttActor.currentPendingTranscript
-            self?.updateStatusSummary()
-
-            for await pendingTranscript in sttActor.pendingTranscriptUpdates {
+            for await pendingTranscript in await sttActor.pendingTranscriptUpdates() {
                 guard !Task.isCancelled else { break }
                 self?.currentPendingTranscript = pendingTranscript
                 self?.updateStatusSummary()
