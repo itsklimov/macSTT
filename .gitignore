@@ -7,7 +7,7 @@ DerivedData/
 .vscode/
 Support/*
 !Support/Info.plist
-!Support/macSTT.entitlements
+!Support/itsSTT.entitlements
 build/
 .env*
 

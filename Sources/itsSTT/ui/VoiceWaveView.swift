@@ -106,26 +106,6 @@ enum VoiceWave {
         path.closeSubpath()
         return path
     }
-
-    /// The icon of the menu bar item. While macSTT listens, the line is cut out of a filled shape.
-    static func menuBarImage(isListening: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 24, height: 18), flipped: false) { bounds in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            let wave = CGRect(x: 3.5, y: 3.75, width: 12, height: 10.5)
-            if isListening {
-                context.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0, dy: 0.5), cornerWidth: 5, cornerHeight: 5, transform: nil))
-                context.fillPath()
-                context.setBlendMode(.destinationOut)
-            }
-            context.addPath(path(in: wave, thickness: 1.4...2))
-            context.addPath(CGPath(roundedRect: CGRect(x: 18.5, y: 3.5, width: 2, height: 11), cornerWidth: 1, cornerHeight: 1, transform: nil))
-            context.fillPath()
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = isListening ? "macSTT, listening" : "macSTT"
-        return image
-    }
 }
 
 /// The icon come to life. It fills up while the speech model downloads and moves with the voice.

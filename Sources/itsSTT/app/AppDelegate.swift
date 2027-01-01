@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let options = AppAboutPanel.options()
         let process = ProcessInfo.processInfo
         logger.info(
-            "Launched macSTT \(options[.applicationVersion] ?? "?") (\(options[.version] ?? "?")), pid \(process.processIdentifier), macOS \(process.operatingSystemVersionString), \(process.activeProcessorCount) cores, \(process.physicalMemory >> 30) GB"
+            "Launched itsSTT \(options[.applicationVersion] ?? "?") (\(options[.version] ?? "?")), pid \(process.processIdentifier), macOS \(process.operatingSystemVersionString), \(process.activeProcessorCount) cores, \(process.physicalMemory >> 30) GB"
         )
         if let unfinishedRun = AppRunMarker.begin() {
             logger.error("The previous run did not quit normally: \(unfinishedRun)")
@@ -358,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(appMenuItem)
 
         let appMenu = NSMenu()
-        let aboutItem = NSMenuItem(title: "About macSTT", action: #selector(showAboutPanel(_:)), keyEquivalent: "")
+        let aboutItem = NSMenuItem(title: "About itsSTT", action: #selector(showAboutPanel(_:)), keyEquivalent: "")
         aboutItem.target = self
         appMenu.addItem(aboutItem)
         if updater != nil {
@@ -368,7 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit macSTT", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit itsSTT", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
         for (title, item) in [
@@ -470,7 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Restart to finish"
-        alert.informativeText = "The shortcut works after macSTT restarts."
+        alert.informativeText = "The shortcut works after itsSTT restarts."
         alert.addButton(withTitle: "Restart")
         alert.addButton(withTitle: "Later")
         alert.window.preventsApplicationTerminationWhenModal = false

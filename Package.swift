@@ -3,7 +3,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "macSTT",
+    name: "itsSTT",
     platforms: [.macOS(.v15)],
     dependencies: [
         .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
@@ -12,21 +12,21 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "macSTT",
+            name: "itsSTT",
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
-            path: "Sources/macSTT",
+            path: "Sources/itsSTT",
             exclude: [
                 "AppIcon.icon",
                 "Assets.xcassets",
             ]
         ),
         .testTarget(
-            name: "macSTTTests",
-            dependencies: ["macSTT"],
+            name: "itsSTTTests",
+            dependencies: ["itsSTT"],
             path: "Tests"
         ),
     ]

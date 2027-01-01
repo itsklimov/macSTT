@@ -45,7 +45,7 @@ final class SettingsViewController: NSViewController {
         action: nil
     )
     private let loginSwitch = NSSwitch()
-    private let loginNote = SettingsViewController.makeNote("Allow macSTT in System Settings")
+    private let loginNote = SettingsViewController.makeNote("Allow itsSTT in System Settings")
     private let updateSwitch = NSSwitch()
     private let versionLabel = SettingsViewController.makeNote("")
     private let updateButton = NSButton(title: "", target: nil, action: nil)
@@ -511,7 +511,7 @@ final class SettingsViewController: NSViewController {
     }
 }
 
-/// Something macOS has to allow, and what macSTT needs it for.
+/// Something macOS has to allow, and what itsSTT needs it for.
 @MainActor
 private final class AccessRow: NSStackView {
     let button = NSButton(title: "Allow", target: nil, action: nil)

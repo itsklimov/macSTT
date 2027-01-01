@@ -23,7 +23,7 @@
 	<key>MacSTTEnableSparkle</key>
 	<string>$(ENABLE_SPARKLE)</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>macSTT uses the microphone to capture audio for local speech-to-text transcription.</string>
+	<string>itsSTT uses the microphone to capture audio for local speech-to-text transcription.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUAutomaticallyUpdate</key>

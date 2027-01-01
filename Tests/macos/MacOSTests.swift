@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import Logging
 import Testing
-@testable import macSTT
+@testable import itsSTT
 
 private final class ListenerRegistrationRecorder: @unchecked Sendable {
     private let lock = NSLock()
@@ -182,7 +182,7 @@ private final class AccessStateBox: @unchecked Sendable {
 }
 
 @Test func logFileAppendsByMonthAndKeepsSixMonths() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("macSTTTests-\(UUID().uuidString)")
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("itsSTTTests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     func date(_ year: Int, _ month: Int) -> Date {
         Calendar(identifier: .gregorian).date(from: DateComponents(year: year, month: month, day: 31 - 3))!
@@ -196,16 +196,16 @@ private final class AccessStateBox: @unchecked Sendable {
     file.write("second", date: date(2026, 8))
     file.write("third", date: date(2026, 12))
     file.flush()
-    try Data().write(to: directory.appendingPathComponent("macSTT-notes.txt"))
-    #expect(try names() == ["macSTT-2026-07.log", "macSTT-2026-08.log", "macSTT-2026-12.log", "macSTT-notes.txt"])
+    try Data().write(to: directory.appendingPathComponent("itsSTT-notes.txt"))
+    #expect(try names() == ["itsSTT-2026-07.log", "itsSTT-2026-08.log", "itsSTT-2026-12.log", "itsSTT-notes.txt"])
 
     let reopened = LogFile(directory: directory)
     reopened.write("fourth", date: date(2026, 12))
     reopened.write("fifth", date: date(2027, 1))
     reopened.flush()
-    #expect(try names() == ["macSTT-2026-08.log", "macSTT-2026-12.log", "macSTT-2027-01.log", "macSTT-notes.txt"])
+    #expect(try names() == ["itsSTT-2026-08.log", "itsSTT-2026-12.log", "itsSTT-2027-01.log", "itsSTT-notes.txt"])
 
-    let december = try String(contentsOf: directory.appendingPathComponent("macSTT-2026-12.log"), encoding: .utf8)
+    let december = try String(contentsOf: directory.appendingPathComponent("itsSTT-2026-12.log"), encoding: .utf8)
     #expect(december.split(separator: "\n").map { $0.split(separator: " ").last } == ["third", "fourth"])
 }
 

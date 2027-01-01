@@ -52,7 +52,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         momentItem.isEnabled = false
 
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(settingsItemSelected), keyEquivalent: ",")
-        let quitItem = NSMenuItem(title: "Quit macSTT", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit itsSTT", action: #selector(quit), keyEquivalent: "q")
         let items = [
             momentItem, untypedTextItem, .separator(),
             settingsItem, updater == nil ? nil : updateItem, .separator(),
@@ -73,12 +73,27 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         momentItem.title = moment.text
         untypedTextItem.isHidden = untypedText == nil
 
-        let image = VoiceWave.menuBarImage(isListening: isListening)
-        statusItem.button?.image = image
+        statusItem.button?.image = Self.makeIcon(isListening: isListening)
         switch moment {
         case .ready, .listening: statusItem.button?.appearsDisabled = false
         default: statusItem.button?.appearsDisabled = true
         }
+    }
+
+    /// The letters "stt". While the app listens, they are cut out of a filled shape.
+    private static func makeIcon(isListening: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 28, height: 18), flipped: false) { bounds in
+            let text = NSAttributedString(string: "stt", attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
+            if isListening {
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
+                NSGraphicsContext.current?.compositingOperation = .destinationOut
+            }
+            text.draw(at: NSPoint(x: (bounds.width - text.size().width) / 2, y: (bounds.height - text.size().height) / 2))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = isListening ? "itsSTT, listening" : "itsSTT"
+        return image
     }
 
     private func observeState() {

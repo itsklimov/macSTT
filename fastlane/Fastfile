@@ -5,16 +5,16 @@ require "tmpdir"
 
 ROOT = File.expand_path("..", __dir__)
 PROJECT_YML = File.join(ROOT, "project.yml")
-APP_NAME = "macSTT"
+APP_NAME = "itsSTT"
 APP_BUNDLE_ID = "com.wixfi.stt"
 DMG_BUNDLE_ID = "#{APP_BUNDLE_ID}.dmg"
-XCODE_PROJECT_NAME = "macSTT"
-XCODE_SCHEME = "macSTT"
-RELEASES_REPO = "itsklimov/macSTT"
+XCODE_PROJECT_NAME = "itsSTT"
+XCODE_SCHEME = "itsSTT"
+RELEASES_REPO = "itsklimov/itsstt"
 RELEASES_REPO_URL = "https://github.com/#{RELEASES_REPO}"
 APPCAST_BRANCH = "gh-pages"
 RELEASES_RAW_URL = "https://raw.githubusercontent.com/#{RELEASES_REPO}/#{APPCAST_BRANCH}"
-RELEASES_PAGES_URL = "https://itsklimov.github.io/macSTT"
+RELEASES_PAGES_URL = "https://itsklimov.github.io/itsstt"
 SPARKLE_BIN_DIRECTORIES = [
   File.join(ROOT, ".build", "artifacts", "sparkle", "Sparkle", "bin"),
   File.join(ROOT, ".build", "checkouts", "Sparkle", "bin"),
@@ -150,7 +150,7 @@ def ensure_sparkle_private_key!
   private_key = ENV["SPARKLE_PRIVATE_KEY"].to_s.strip
   UI.user_error!("SPARKLE_PRIVATE_KEY not set and no Sparkle signing key found in login keychain") if private_key.empty?
 
-  Dir.mktmpdir("macstt-sparkle-private-key") do |dir|
+  Dir.mktmpdir("itsstt-sparkle-private-key") do |dir|
     key_path = File.join(dir, "sparkle_private_key")
     File.write(key_path, private_key)
     sh(sparkle_tool("generate_keys"), "-f", key_path)
@@ -174,16 +174,6 @@ def checkout_appcast_branch(repository_path)
 
   sh("cd #{repository_path} && git checkout --orphan #{APPCAST_BRANCH}")
   sh("cd #{repository_path} && find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +")
-end
-
-def prune_appcast_branch_contents(repository_path)
-  Dir.children(repository_path).each do |entry|
-    next if entry == ".git"
-    next if entry == "appcast.xml"
-    next if entry.match?(/\A#{Regexp.escape(APP_NAME)}-\d+\.\d+\.\d+\.md\z/)
-
-    FileUtils.rm_rf(File.join(repository_path, entry))
-  end
 end
 
 def staple_and_validate(path, type:)
@@ -290,7 +280,7 @@ def generate_dmg_background(output_path)
     }
   SWIFT
 
-  Dir.mktmpdir("macstt-dmg-background") do |dir|
+  Dir.mktmpdir("itsstt-dmg-background") do |dir|
     script_path = File.join(dir, "background.swift")
     File.write(script_path, swift_source)
     sh("swift", script_path, output_path)
@@ -344,7 +334,7 @@ end
 def build_install_dmg(app_path, dmg_path)
   app_name = File.basename(app_path)
 
-  Dir.mktmpdir("macstt-dmg") do |dir|
+  Dir.mktmpdir("itsstt-dmg") do |dir|
     stage_dir = File.join(dir, "stage")
     rw_dmg_path = File.join(dir, "#{APP_NAME}-rw.dmg")
     background_dir = File.join(stage_dir, ".background")
@@ -610,7 +600,6 @@ platform :mac do
     # Push appcast to the public repo without polluting the source branch
     sh("gh repo clone #{RELEASES_REPO} #{releases_dir} -- --depth 1")
     checkout_appcast_branch(releases_dir)
-    prune_appcast_branch_contents(releases_dir)
     FileUtils.mkdir_p(feed_dir)
     existing_appcast = File.join(releases_dir, "appcast.xml")
     FileUtils.cp(existing_appcast, File.join(feed_dir, "appcast.xml")) if File.exist?(existing_appcast)

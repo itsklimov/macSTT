@@ -12,7 +12,7 @@ enum LaunchAtLogin {
         isAvailable && [.enabled, .requiresApproval].contains(SMAppService.mainApp.status)
     }
 
-    /// The user turned macSTT off in System Settings, and only there it can be turned on again.
+    /// The user turned itsSTT off in System Settings, and only there it can be turned on again.
     static var needsApproval: Bool {
         isAvailable && SMAppService.mainApp.status == .requiresApproval
     }

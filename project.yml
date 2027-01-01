@@ -1,4 +1,4 @@
-name: macSTT
+name: itsSTT
 options:
   bundleIdPrefix: com.wixfi
   deploymentTarget:
@@ -28,11 +28,11 @@ packages:
     from: "2.11.2"
 
 targets:
-  macSTT:
+  itsSTT:
     type: application
     platform: macOS
     sources:
-      - Sources/macSTT
+      - Sources/itsSTT
     dependencies:
       - package: swift-log
         product: Logging
@@ -51,7 +51,7 @@ targets:
         CFBundleExecutable: $(EXECUTABLE_NAME)
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSPrincipalClass: NSApplication
-        NSMicrophoneUsageDescription: macSTT uses the microphone to capture audio for local speech-to-text transcription.
+        NSMicrophoneUsageDescription: itsSTT uses the microphone to capture audio for local speech-to-text transcription.
         MacSTTEnableSparkle: $(ENABLE_SPARKLE)
         SUFeedURL: $(SPARKLE_FEED_URL)
         SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
@@ -60,7 +60,7 @@ targets:
         SUScheduledCheckInterval: 14400
         SUScheduledImpatientCheckInterval: 14400
     entitlements:
-      path: Support/macSTT.entitlements
+      path: Support/itsSTT.entitlements
       properties:
         com.apple.security.device.audio-input: true
     settings:
@@ -68,7 +68,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         PRODUCT_BUNDLE_IDENTIFIER: com.wixfi.stt
-        PRODUCT_NAME: macSTT
+        PRODUCT_NAME: itsSTT
         MARKETING_VERSION: "0.1.17"
         CURRENT_PROJECT_VERSION: "35"
         ENABLE_HARDENED_RUNTIME: YES

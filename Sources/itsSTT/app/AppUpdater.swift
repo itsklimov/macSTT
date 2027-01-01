@@ -515,7 +515,7 @@ private final class UpdatePrompt: NSObject {
         releaseNotesURL = item.fullReleaseNotesURL ?? item.releaseNotesURL
         super.init()
 
-        alert.messageText = "macSTT \(item.displayVersionString) is ready"
+        alert.messageText = "itsSTT \(item.displayVersionString) is ready"
         alert.informativeText = "The update takes a few seconds."
         alert.addButton(withTitle: "Restart to Update")
         alert.addButton(withTitle: "Later")

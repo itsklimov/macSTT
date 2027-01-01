@@ -11,7 +11,7 @@ enum SyntheticTypingError: LocalizedError, Equatable {
         case .accessibilityNotGranted:
             "Accessibility permission is required to type text at the current cursor."
         case .eventCreationFailed:
-            "macSTT could not synthesize keyboard input."
+            "itsSTT could not synthesize keyboard input."
         }
     }
 }

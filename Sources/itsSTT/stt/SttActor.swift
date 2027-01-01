@@ -441,7 +441,7 @@ actor SttActor {
             for: .applicationSupportDirectory, in: .userDomainMask
         ).first!
         return appSupport
-            .appendingPathComponent("macSTT", isDirectory: true)
+            .appendingPathComponent("itsSTT", isDirectory: true)
             .appendingPathComponent("Models", isDirectory: true)
             .appendingPathComponent(language.repo.folderName, isDirectory: true)
     }
@@ -698,7 +698,7 @@ actor SttActor {
     /// replaces it. Files that are complete but do not load will not load next time either.
     private func handleLoadFailure(_ error: Error, attempt: Int = 1) {
         guard !AsrModels.modelsExist(at: Self.modelsDirectory(for: language), version: language.modelVersion) else {
-            setStatus(.error("The speech model did not load. Restart macSTT to try again."))
+            setStatus(.error("The speech model did not load. Restart itsSTT to try again."))
             logger.error("Model load failed: \(error)")
             return
         }

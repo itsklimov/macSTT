@@ -1,101 +1,72 @@
 <p align="center">
-  <img src=".github/assets/macstt-icon.png" alt="" width="128">
+  <img src=".github/assets/itsstt.png" alt="itsSTT. You talk. Your Mac types." width="840">
 </p>
 
-# macSTT
+# itsSTT: free voice typing for Mac
 
-`macSTT` is a macOS-native speech-to-text app for dictation. It listens for a configured trigger, captures microphone audio, runs local speech-to-text, and types the final transcript at the current cursor location.
+**You talk. Your Mac types.**
+
+Press a key, say what you mean, press it again. Your words appear at the cursor, in whatever app you are in: a chat, an email, a document, a terminal.
+
+The speech to text runs on your Mac. No account, no subscription, no cloud. Nothing you say leaves your computer.
+
+**[Download itsSTT](https://github.com/itsklimov/itsstt/releases/latest/download/itsSTT.dmg)** for macOS 15 or newer
+
+## Why you will like it
+
+- **It is fast.** On an M2 Max, three and a half minutes of speech become text in 0.7 seconds.
+- **It is private.** Your voice is never uploaded and never logged. After the first download of the speech model, it works without internet.
+- **It works everywhere.** If you can type there, you can talk there.
+- **It understands 25 languages.** Pick English for the best accuracy, or let it recognize 25 European languages by itself.
+- **It starts when you press.** The recording begins and ends at the moment of the key press, even when your Mac is busy.
+- **It stays out of the way.** Three letters in the menu bar, one small settings window, any key or mouse button as the shortcut.
+- **It is free and open source.** Apache 2.0.
 
 <p align="center">
-  <img src=".github/assets/macstt-settings.png" alt="macSTT settings window in light and dark appearance" width="824">
+  <img src=".github/assets/itsstt-settings.png" alt="itsSTT settings in light and dark appearance: shortcut, language, open at login, automatic updates" width="824">
 </p>
 
-## Why It Matters
+## Start in a minute
 
-- Native macOS app instead of a browser-based dictation flow
-- Local model lifecycle with visible readiness and download state
-- Release pipeline that builds, notarizes, signs, and publishes a DMG
+1. [Download the DMG](https://github.com/itsklimov/itsstt/releases/latest/download/itsSTT.dmg) and move itsSTT to Applications.
+2. Allow the microphone, so it can hear you, and Accessibility, so it can type for you.
+3. Put the cursor anywhere, press `⌃⌥S`, talk, and press `⌃⌥S` again.
 
-## Download
+The speech model downloads by itself the first time. The wave in the settings window fills up while it does.
 
-[Download the latest macSTT release](https://github.com/itsklimov/macSTT/releases/latest/download/macSTT.dmg)
+## Questions
 
-Released builds install as a standard `.app` bundle and update themselves with Sparkle:
+**How do you say it?** "It's S-T-T." STT is short for speech to text, and that is all it does.
 
-- A new version is downloaded in the background and runs the next time the app starts. If an even newer one comes out first, it takes its place.
-- With `Update automatically` turned off in Settings, the app asks at launch before it installs the new version.
-- `Settings` and the menu show the current state and can check for, or restart into, an update at any time.
+**Was this macSTT?** Yes. itsSTT is the new name of macSTT. Installed copies update to the new name by themselves and keep their permissions, settings, and speech model.
 
-## Quick Start
+**Which model does it use?** NVIDIA Parakeet, through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine.
 
-1. Download the latest DMG and move `macSTT.app` to `/Applications`.
-2. Launch the app and allow the microphone and Accessibility, which lets it type into other apps.
-3. Choose your shortcut. Settings show when the speech model is downloaded.
-4. Put the cursor in any app, press the shortcut, speak, and press it again. `macSTT` types the text.
+**How does it update?** New versions download in the background and run the next time the app starts. Turn off `Update automatically` in the settings, and it asks first.
 
-## Development Requirements
+**What is stored on my Mac?** The speech models are in `~/Library/Application Support/itsSTT/Models`. Logs of the last six months are in `~/Library/Logs/itsSTT`. They hold timings, devices, and errors, never what you said.
 
-- macOS 15+
-- Xcode 26+
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
-- [Fastlane](https://fastlane.tools): `brew install fastlane`
+## Build it yourself
 
-## Development
+You need macOS 15+ and Xcode 26+.
 
 ```bash
-# Build and run (kills any running instance first)
-./run.sh
-
-# Build only
-swift build
-
-# Run tests
-swift test
+./run.sh       # build and run
+swift test     # run the tests
 ```
 
-Development builds run via `swift run` rather than a bundled `.app`.
+`run.sh` signs the debug binary when `CODE_SIGN_IDENTITY` is set. `Open at login` needs a bundled app, so it is off in development builds.
 
-`run.sh` will optionally codesign the debug binary if `CODE_SIGN_IDENTITY` is set:
+To build a signed `build/itsSTT.app`, install [XcodeGen](https://github.com/yonaskolb/XcodeGen) and [Fastlane](https://fastlane.tools), set `DEVELOPMENT_TEAM`, and run `fastlane mac build`.
 
-```bash
-CODE_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./run.sh
-```
+<details>
+<summary>Release process</summary>
 
-`Open at login` requires a bundled `.app`; in dev mode the control is shown but disabled.
+`fastlane mac release` bumps the version in `project.yml`, builds and notarizes the app, creates the DMG, publishes the GitHub release, and updates the Sparkle appcast on the `gh-pages` branch.
 
-## Runtime Notes
+It needs `DEVELOPMENT_TEAM`, `FASTLANE_USER`, `APPLE_ID`, and `FASTLANE_APPLE_APPLICATION_SPECIFIC_PASSWORD`. Set `RELEASE_NOTES_FILE` to publish written notes instead of generated ones, and `SPARKLE_PUBLIC_ED_KEY` only to replace the public key in `fastlane/Fastfile`.
 
-- Settings and the menu show the one thing to do next, such as `Press ⌃⌥S and speak` or `Allow access to start`.
-- Models are stored under `~/Library/Application Support/macSTT/Models`. A failed download repeats on its own and continues where it stopped.
-- A recording starts and ends at the moment you press the trigger, even when the Mac is busy.
-- Logs are kept for six months in `~/Library/Logs/macSTT`, one file per month. They hold timings, devices, and errors, never what you said.
-- The app needs microphone permission for capture.
-- The app needs Accessibility permission to type transcriptions into other apps.
-
-## Build a Local App Bundle
-
-```bash
-# Generate Xcode project + build signed .app
-fastlane mac build
-```
-
-Output: `build/macSTT.app`
-
-This path requires a local `DEVELOPMENT_TEAM` and a matching Developer ID signing identity. Sparkle is disabled for this local build path by default.
-
-## Release Process
-
-```bash
-# Bump patch version, build, notarize, create DMG, publish to GitHub
-fastlane mac release
-```
-
-This flow bumps the version in `project.yml`, builds a signed `.app`, notarizes it with Apple, creates a DMG, publishes to GitHub Releases, and updates the Sparkle appcast on the `gh-pages` branch.
-
-Official release credentials are only needed for this path:
-`DEVELOPMENT_TEAM`, `FASTLANE_USER`, `APPLE_ID`, `FASTLANE_APPLE_APPLICATION_SPECIFIC_PASSWORD`
-
-The official Sparkle public key is committed in `fastlane/Fastfile` because it is not secret and is embedded in every release build. Set `SPARKLE_PUBLIC_ED_KEY` only when intentionally overriding it. Set `RELEASE_NOTES_FILE` to publish curated GitHub release notes instead of generated notes.
+</details>
 
 ## License
 

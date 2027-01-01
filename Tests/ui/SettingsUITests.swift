@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import macSTT
+@testable import itsSTT
 
 private final class LockedPermissionSnapshot: @unchecked Sendable {
     private let lock = NSLock()

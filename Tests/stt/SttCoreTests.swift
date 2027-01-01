@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import macSTT
+@testable import itsSTT
 
 private let testDefaultsKeys = [
     "stt.language",
@@ -72,7 +72,7 @@ private actor BatchTranscriptionBox {
 }
 
 private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-    let suiteName = "macSTTTests.\(UUID().uuidString)"
+    let suiteName = "itsSTTTests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
     defaults.removePersistentDomain(forName: suiteName)
     defer {
