@@ -3,6 +3,16 @@
     <channel>
         <title>macSTT</title>
         <item>
+            <title>0.1.15</title>
+            <pubDate>Fri, 01 Jan 2027 01:24:31 -0800</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/itsklimov/macSTT/releases/tag/v0.1.15</sparkle:fullReleaseNotesLink>
+            <sparkle:version>33</sparkle:version>
+            <sparkle:shortVersionString>0.1.15</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink>https://itsklimov.github.io/macSTT/macSTT-0.1.15.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/itsklimov/macSTT/releases/download/v0.1.15/macSTT-0.1.15.dmg" length="6799022" type="application/octet-stream" sparkle:edSignature="gfe3a23IyaNbg4ZhH8yk/UeBok1oxjqDVqb41ddz56Vw8ZfvEqQPjqhHpTVWonOuIwrvXSMkiYjvi6EANzWzCA=="/>
+        </item>
+        <item>
             <title>0.1.14</title>
             <pubDate>Fri, 01 Jan 2027 00:47:24 -0800</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/itsklimov/macSTT/releases/tag/v0.1.14</sparkle:fullReleaseNotesLink>
