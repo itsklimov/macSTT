@@ -13,29 +13,13 @@ enum SttModelBackend: Sendable, Equatable {
 }
 
 enum SttPreparationPhase: Sendable, Equatable {
-    case checkingModelCache(language: SttLanguage)
-    case downloadingModels(language: SttLanguage, percent: Int)
-    case loadingModels(language: SttLanguage, backend: SttModelBackend, detail: String, percent: Int)
-}
-
-struct SttStatusPresentation: Sendable, Equatable {
-    var title: String
-    var detail: String?
-    var progressPercent: Int?
-    var showsProgress: Bool
-    var isProgressIndeterminate: Bool
-    var isError: Bool
-
-    var summaryText: String {
-        if let progressPercent {
-            return "\(title) (\(progressPercent)%)"
-        }
-        return title
-    }
+    case checkingModelCache
+    case downloadingModels(percent: Int)
+    case loadingModels
 }
 
 enum SttStatus: Sendable, Equatable {
-    case idle(detail: String)
+    case idle
     case preparing(SttPreparationPhase)
     case ready
     case error(String)
@@ -44,79 +28,55 @@ enum SttStatus: Sendable, Equatable {
         self == .ready
     }
 
-    var hasLoadedModels: Bool {
-        switch self {
-        case .ready:
-            true
-        case .idle, .preparing, .error:
-            false
-        }
-    }
 
     var isPreparing: Bool {
         if case .preparing = self { return true }
         return false
     }
+}
 
-    var presentation: SttStatusPresentation {
-        switch self {
-        case .idle(let detail):
-            return SttStatusPresentation(
-                title: "Initializing",
-                detail: detail,
-                progressPercent: nil,
-                showsProgress: false,
-                isProgressIndeterminate: false,
-                isError: false
-            )
-        case .preparing(let phase):
-            switch phase {
-            case .checkingModelCache(let language):
-                return SttStatusPresentation(
-                    title: "Checking Models",
-                    detail: "\(language.displayName) model cache",
-                    progressPercent: nil,
-                    showsProgress: true,
-                    isProgressIndeterminate: true,
-                    isError: false
-                )
-            case .downloadingModels(let language, let percent):
-                return SttStatusPresentation(
-                    title: "Downloading Models",
-                    detail: "\(language.displayName) model",
-                    progressPercent: percent,
-                    showsProgress: true,
-                    isProgressIndeterminate: false,
-                    isError: false
-                )
-            case .loadingModels(let language, let backend, let detail, let percent):
-                return SttStatusPresentation(
-                    title: "Loading Models",
-                    detail: "\(language.displayName) model on \(backend.displayName) • \(detail)",
-                    progressPercent: percent,
-                    showsProgress: true,
-                    isProgressIndeterminate: false,
-                    isError: false
-                )
-            }
-        case .ready:
-            return SttStatusPresentation(
-                title: "Ready",
-                detail: nil,
-                progressPercent: nil,
-                showsProgress: false,
-                isProgressIndeterminate: false,
-                isError: false
-            )
-        case .error(let message):
-            return SttStatusPresentation(
-                title: "Error",
-                detail: message,
-                progressPercent: nil,
-                showsProgress: false,
-                isProgressIndeterminate: false,
-                isError: true
-            )
+/// The one thing the user needs to know right now. The settings window and the menu show exactly this.
+enum AppMoment: Sendable, Equatable {
+    case failed(String)
+    case needsAccess
+    case downloading(percent: Int)
+    case gettingReady
+    case needsShortcut
+    case ready(shortcut: String)
+    case listening(shortcut: String)
+
+    init(status: SttStatus, permissions: PermissionSnapshot, triggers: [TriggerBinding], isListening: Bool) {
+        if case .error(let message) = status {
+            self = .failed(message)
+        } else if permissions.requiresAttention {
+            self = .needsAccess
+        } else if case .preparing(.downloadingModels(let percent)) = status {
+            self = .downloading(percent: percent)
+        } else if !status.canStartCapture {
+            self = .gettingReady
+        } else if let shortcut = triggers.first?.displayName {
+            self = isListening ? .listening(shortcut: shortcut) : .ready(shortcut: shortcut)
+        } else {
+            self = .needsShortcut
         }
+    }
+
+    /// The words around the shortcut, which the settings window draws as a key.
+    var phrase: (lead: String, shortcut: String?, tail: String) {
+        switch self {
+        case .failed(let message): (message, nil, "")
+        case .needsAccess: ("Allow access to start", nil, "")
+        case .downloading(let percent): ("Downloading speech model, \(percent)%", nil, "")
+        case .gettingReady: ("Getting ready…", nil, "")
+        case .needsShortcut: ("Add a shortcut to start", nil, "")
+        case .ready(let shortcut): ("Press", shortcut, "and speak")
+        case .listening(let shortcut): ("Press", shortcut, "again to type")
+        }
+    }
+
+    var text: String {
+        let phrase = phrase
+        guard let shortcut = phrase.shortcut else { return phrase.lead }
+        return "\(phrase.lead) \(shortcut) \(phrase.tail)"
     }
 }

@@ -10,7 +10,7 @@ enum SttLanguage: String, Sendable, CaseIterable {
         case .english:
             "English"
         case .multilingual:
-            "Multilingual"
+            "25 languages"
         }
     }
 }
@@ -21,7 +21,7 @@ enum SttConfigError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .encodeTriggersFailed:
-            "Failed to save trigger settings."
+            "The shortcut could not be saved."
         }
     }
 }

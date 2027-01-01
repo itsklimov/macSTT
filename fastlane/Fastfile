@@ -10,7 +10,6 @@ APP_BUNDLE_ID = "com.wixfi.stt"
 DMG_BUNDLE_ID = "#{APP_BUNDLE_ID}.dmg"
 XCODE_PROJECT_NAME = "macSTT"
 XCODE_SCHEME = "macSTT"
-ENTITLEMENTS_PATH = File.join(ROOT, "Support", "macSTT.entitlements")
 RELEASES_REPO = "itsklimov/macSTT"
 RELEASES_REPO_URL = "https://github.com/#{RELEASES_REPO}"
 APPCAST_BRANCH = "gh-pages"
@@ -30,8 +29,6 @@ DMG_TEXT_SIZE = 14
 DMG_APP_ICON_POSITION = [150, 180].freeze
 DMG_APPLICATIONS_ICON_POSITION = [490, 180].freeze
 DMG_BACKGROUND_SIZE = [640, 380].freeze
-APP_ICONSET_PATH = File.join(ROOT, "Sources", "macSTT", "Assets.xcassets", "AppIcon.appiconset")
-APP_ICON_FILENAME = "AppIcon.icns"
 OFFICIAL_SPARKLE_FEED_URL = "#{RELEASES_PAGES_URL}/appcast.xml"
 OFFICIAL_SPARKLE_PUBLIC_ED_KEY = "AcxJfyebrquKgzgD5YXIC8fq7ARRKDHrRBWWDuR8X4A="
 SPARKLE_KEYCHAIN_SERVICE = "https://sparkle-project.org"
@@ -221,38 +218,6 @@ def developer_id_application_identity
   UI.user_error!("Developer ID Application identity not found in keychain") unless identity_line
 
   extract_required_capture(identity_line, /"([^"]+)"/, "Developer ID Application identity", "security find-identity output")
-end
-
-def build_app_icns(output_path)
-  Dir.mktmpdir("macstt-app-icon") do |dir|
-    iconset_path = File.join(dir, "AppIcon.iconset")
-    FileUtils.mkdir_p(iconset_path)
-
-    Dir.glob(File.join(APP_ICONSET_PATH, "*.png")).sort.each do |source_path|
-      next if File.basename(source_path) == "icon_1024x1024.png"
-
-      FileUtils.cp(source_path, File.join(iconset_path, File.basename(source_path)))
-    end
-
-    sh("iconutil", "-c", "icns", iconset_path, "-o", output_path)
-  end
-end
-
-def replace_bundled_app_icon(app_path)
-  output_path = File.join(app_path, "Contents", "Resources", APP_ICON_FILENAME)
-  build_app_icns(output_path)
-end
-
-def resign_app(app_path)
-  sh(
-    "codesign",
-    "--force",
-    "--options", "runtime",
-    "--timestamp",
-    "--sign", developer_id_application_identity,
-    "--entitlements", ENTITLEMENTS_PATH,
-    app_path
-  )
 end
 
 def generate_dmg_background(output_path)
@@ -547,10 +512,6 @@ platform :mac do
       },
       xcargs: build_xcargs(enable_sparkle: enable_sparkle)
     )
-
-    app_path = app_bundle_path
-    replace_bundled_app_icon(app_path)
-    resign_app(app_path)
   end
 
   desc "Build local preview DMG without release side effects"

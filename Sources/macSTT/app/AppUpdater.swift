@@ -28,26 +28,36 @@ enum UpdateState: Equatable {
         if case .failed(let reason) = self { reason } else { nil }
     }
 
-    /// Set when there is a version the user can install now.
-    var installTitle: String? {
+    /// Whether there is a version the user can install now.
+    var canInstall: Bool {
         switch self {
-        case .available: "Update"
-        case .ready: "Restart"
-        default: nil
+        case .available, .ready: true
+        default: false
         }
     }
 
-    var statusText: String {
+    func statusText(currentVersion: String) -> String {
         switch self {
-        case .idle: ""
+        case .idle: "Version \(currentVersion)"
         case .checking: "Checking…"
-        case .upToDate: "Up to date"
-        case .updated: "Updated just now"
+        case .upToDate: "Version \(currentVersion) is up to date"
+        case .updated: "Updated to \(currentVersion)"
         case .downloading(let version): "Downloading \(version)…"
-        case .available(let version): "\(version) is available"
-        case .ready(let version): "\(version) is ready"
+        case .available(let version): "Version \(version) is available"
+        case .ready(let version): "Version \(version) is ready"
         case .installing(let version): "Installing \(version)…"
-        case .failed: "Update failed"
+        case .failed: "The update did not work"
+        }
+    }
+
+    /// `nil` while there is nothing to press.
+    var actionTitle: String? {
+        switch self {
+        case .idle, .upToDate, .updated: "Check for updates"
+        case .failed: "Try again"
+        case .available: "Update"
+        case .ready: "Restart to update"
+        case .checking, .downloading, .installing: nil
         }
     }
 
@@ -57,7 +67,8 @@ enum UpdateState: Equatable {
         case .checking: "Checking for Updates…"
         case .available(let version): "Update to \(version)"
         case .ready(let version): "Restart to Update to \(version)"
-        case .downloading, .installing: statusText
+        case .downloading(let version): "Downloading \(version)…"
+        case .installing(let version): "Installing \(version)…"
         }
     }
 }
@@ -504,12 +515,12 @@ private final class UpdatePrompt: NSObject {
         releaseNotesURL = item.fullReleaseNotesURL ?? item.releaseNotesURL
         super.init()
 
-        alert.messageText = "macSTT \(item.displayVersionString) is ready to install"
-        alert.informativeText = "It takes a few seconds and restarts macSTT."
-        alert.addButton(withTitle: "Install and Restart")
+        alert.messageText = "macSTT \(item.displayVersionString) is ready"
+        alert.informativeText = "The update takes a few seconds."
+        alert.addButton(withTitle: "Restart to Update")
         alert.addButton(withTitle: "Later")
         alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Install updates automatically"
+        alert.suppressionButton?.title = "Update automatically"
         // Otherwise the question would keep the Mac from shutting down.
         alert.window.preventsApplicationTerminationWhenModal = false
 

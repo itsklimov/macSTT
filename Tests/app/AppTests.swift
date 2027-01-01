@@ -31,7 +31,6 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(options[.applicationVersion] as? String == "0.0.14")
     #expect(options[.version] as? String == "14")
     #expect((options[.credits] as? NSAttributedString)?.string == "Private, local speech-to-text for macOS.")
-    #expect(options[.applicationIcon] is NSImage)
 }
 
 @Test func appAboutPanelFallsBackToProjectMetadataForDevRuns() {
@@ -45,26 +44,6 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(metadata.appName == "macSTT")
     #expect(metadata.shortVersion == "0.0.14")
     #expect(metadata.buildVersion == "14")
-}
-
-@Test func appAboutPanelPrefersLargestProjectIconAsset() throws {
-    let temporaryDirectoryURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-    let appIconSetURL = temporaryDirectoryURL
-        .appendingPathComponent("Sources/macSTT/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
-
-    try FileManager.default.createDirectory(at: appIconSetURL, withIntermediateDirectories: true)
-    try Data().write(to: appIconSetURL.appendingPathComponent("icon_512x512.png"))
-    try Data().write(to: appIconSetURL.appendingPathComponent("icon_512x512@2x.png"))
-    try Data().write(to: appIconSetURL.appendingPathComponent("icon_1024x1024.png"))
-
-    defer {
-        try? FileManager.default.removeItem(at: temporaryDirectoryURL)
-    }
-
-    let iconURL = AppAboutPanel.projectIconAssetURL(projectRootURL: temporaryDirectoryURL)
-
-    #expect(iconURL?.lastPathComponent == "icon_1024x1024.png")
 }
 
 @Test func appLaunchBehaviorOpensSettingsWhenPermissionsAreMissing() {
@@ -105,42 +84,11 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     }
 }
 
-@Test func launchAtLoginPolicyRegistersOnlyAfterPermissionRelaunch() {
-    #expect(
-        LaunchAtLoginRegistrationPolicy.shouldRegisterAfterPermissionRelaunch(
-            isAppBundle: true,
-            status: .notRegistered,
-            didCompletePermissionRelaunch: true
-        ) == true
-    )
-    #expect(
-        LaunchAtLoginRegistrationPolicy.shouldRegisterAfterPermissionRelaunch(
-            isAppBundle: false,
-            status: .notRegistered,
-            didCompletePermissionRelaunch: true
-        ) == false
-    )
-    #expect(
-        LaunchAtLoginRegistrationPolicy.shouldRegisterAfterPermissionRelaunch(
-            isAppBundle: true,
-            status: .enabled,
-            didCompletePermissionRelaunch: true
-        ) == false
-    )
-    #expect(
-        LaunchAtLoginRegistrationPolicy.shouldRegisterAfterPermissionRelaunch(
-            isAppBundle: true,
-            status: .requiresApproval,
-            didCompletePermissionRelaunch: true
-        ) == false
-    )
-    #expect(
-        LaunchAtLoginRegistrationPolicy.shouldRegisterAfterPermissionRelaunch(
-            isAppBundle: true,
-            status: .notRegistered,
-            didCompletePermissionRelaunch: false
-        ) == false
-    )
+@Test @MainActor func launchAtLoginTurnsOnOnlyWhenItIsNotRegistered() {
+    #expect(LaunchAtLogin.shouldRegisterAfterPermissionRelaunch(isAppBundle: true, status: .notRegistered))
+    #expect(!LaunchAtLogin.shouldRegisterAfterPermissionRelaunch(isAppBundle: false, status: .notRegistered))
+    #expect(!LaunchAtLogin.shouldRegisterAfterPermissionRelaunch(isAppBundle: true, status: .enabled))
+    #expect(!LaunchAtLogin.shouldRegisterAfterPermissionRelaunch(isAppBundle: true, status: .requiresApproval))
 }
 
 @Test func permissionRelaunchPromptAppearsWhenVisiblePermissionsBecomeReady() {

@@ -2,17 +2,6 @@ enum PermissionState: String, Sendable, Equatable {
     case granted
     case notDetermined
     case denied
-
-    var displayName: String {
-        switch self {
-        case .granted:
-            "Granted"
-        case .notDetermined:
-            "Not Requested"
-        case .denied:
-            "Denied"
-        }
-    }
 }
 
 struct PermissionSnapshot: Sendable, Equatable {

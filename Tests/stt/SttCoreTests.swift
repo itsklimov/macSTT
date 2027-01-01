@@ -84,7 +84,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
 @Test func sttActorStartsIdle() async {
     let actor = SttActor()
     let status = await actor.currentStatus
-    #expect(status == .idle(detail: "Waiting to prepare"))
+    #expect(status == .idle)
 }
 
 @Test func sttConfigRoundTripsCurrentValues() throws {
@@ -176,12 +176,6 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(TriggerBinding.mouseButton(3).displayName == "Mouse 3")
 }
 
-@Test func permissionStateDisplayNamesCoverAllVisibleStates() {
-    #expect(PermissionState.granted.displayName == "Granted")
-    #expect(PermissionState.notDetermined.displayName == "Not Requested")
-    #expect(PermissionState.denied.displayName == "Denied")
-}
-
 @Test func permissionSnapshotRequiresVisiblePermissions() {
     #expect(
         PermissionSnapshot(
@@ -197,25 +191,40 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     )
 }
 
-@Test func sttStatusPresentationFormatsDownloadProgress() {
-    let presentation = SttStatus.preparing(
-        .downloadingModels(language: .english, percent: 36)
-    ).presentation
+@Test func appMomentTellsTheOneThingTheUserNeedsToKnow() {
+    let granted = PermissionSnapshot(microphone: .granted, accessibility: .granted)
+    let missing = PermissionSnapshot(microphone: .granted, accessibility: .denied)
+    let downloading = SttStatus.preparing(.downloadingModels(percent: 36))
+    func text(
+        _ status: SttStatus,
+        _ permissions: PermissionSnapshot = granted,
+        triggers: [TriggerBinding] = SttConfig.defaultTriggers,
+        isListening: Bool = false
+    ) -> String {
+        AppMoment(status: status, permissions: permissions, triggers: triggers, isListening: isListening).text
+    }
 
-    #expect(presentation.title == "Downloading Models")
-    #expect(presentation.detail == "English model")
-    #expect(presentation.progressPercent == 36)
-    #expect(presentation.showsProgress == true)
-    #expect(presentation.isProgressIndeterminate == false)
+    #expect(text(.ready) == "Press ⌃⌥S and speak")
+    #expect(text(.ready, isListening: true) == "Press ⌃⌥S again to type")
+    #expect(text(.ready, triggers: []) == "Add a shortcut to start")
+    #expect(text(downloading) == "Downloading speech model, 36%")
+    #expect(text(.preparing(.checkingModelCache)) == "Getting ready…")
+    // The user has to act on a missing permission, and can do it while the model downloads.
+    #expect(text(downloading, missing) == "Allow access to start")
+    #expect(text(.error("No internet"), missing) == "No internet")
 }
 
-@Test func sttStatusPresentationFormatsReadyState() {
-    let presentation = SttStatus.ready.presentation
+@Test func voiceLevelFollowsTheVoice() {
+    func level(amplitude: Float) -> Float {
+        let level = VoiceLevel()
+        [Float](repeating: amplitude, count: 800).withUnsafeBufferPointer(level.hear)
+        return level.current
+    }
 
-    #expect(presentation.title == "Ready")
-    #expect(presentation.detail == nil)
-    #expect(presentation.progressPercent == nil)
-    #expect(presentation.showsProgress == false)
+    #expect(level(amplitude: 0) == 0)
+    #expect(level(amplitude: 0.001) < level(amplitude: 0.02))
+    #expect(level(amplitude: 0.02) < level(amplitude: 0.1))
+    #expect(level(amplitude: 1) == 1)
 }
 
 @Test func pendingTranscriptStoreRoundTripsAndClears() {

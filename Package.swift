@@ -20,6 +20,7 @@ let package = Package(
             ],
             path: "Sources/macSTT",
             exclude: [
+                "AppIcon.icon",
                 "Assets.xcassets",
             ]
         ),

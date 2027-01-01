@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
-    static let fixedWindowWidth: CGFloat = 400
+    static let fixedWindowWidth = SettingsViewController.contentWidth
     private static let minimumWindowHeight: CGFloat = 240
     private static let defaultWindowHeight: CGFloat = 300
 
@@ -18,14 +18,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let windowFrame = Self.initialWindowFrame(for: contentViewController.view)
         let window = NSWindow(
             contentRect: windowFrame,
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "Settings"
+        window.title = "macSTT Settings"
         window.titleVisibility = .hidden
-        window.standardWindowButton(.miniaturizeButton)?.isEnabled = false
-        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
         window.minSize = NSSize(width: Self.fixedWindowWidth, height: Self.minimumWindowHeight)
         window.maxSize = NSSize(width: Self.fixedWindowWidth, height: .greatestFiniteMagnitude)
         window.isReleasedWhenClosed = false

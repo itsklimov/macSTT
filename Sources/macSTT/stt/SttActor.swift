@@ -5,6 +5,7 @@ import CoreAudio
 @preconcurrency import FluidAudio
 import Foundation
 import Logging
+import Synchronization
 
 extension SttLanguage {
     var modelVersion: AsrModelVersion {
@@ -262,6 +263,22 @@ extension DispatchTime {
     }
 }
 
+/// How loud the voice is right now, from 0 to 1. Written by the microphone, read by whatever draws it.
+final class VoiceLevel: Sendable {
+    private let level = Mutex<Float>(0)
+
+    var current: Float { level.withLock { $0 } }
+
+    func hear(_ samples: UnsafeBufferPointer<Float>) {
+        let decibels = 20 * log10(max(vDSP.rootMeanSquare(samples), 1e-6))
+        level.withLock { $0 = min(max((decibels + 55) / 40, 0), 1) }
+    }
+
+    func reset() {
+        level.withLock { $0 = 0 }
+    }
+}
+
 /// Records one microphone. Opening a session takes longer than starting it, so a recorder is made ahead of
 /// time and reused. A stopped session does not use the microphone.
 ///
@@ -274,6 +291,7 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
     // Touched only by the actor that owns the recorder.
     private(set) var isRecording = false
 
+    private let level: VoiceLevel
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "com.wixfi.stt.microphone", qos: .userInteractive)
     private let arrival = NSCondition()
@@ -281,8 +299,9 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
     private var heard = HeardAudio()
     private var startedAt = DispatchTime.now()
 
-    init(device: AudioDeviceMonitor.DeviceInfo) throws {
+    init(device: AudioDeviceMonitor.DeviceInfo, level: VoiceLevel) throws {
         self.device = device
+        self.level = level
         super.init()
 
         guard let deviceUID = AudioDeviceMonitor.getDeviceUID(device.id),
@@ -332,6 +351,7 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
         session.stopRunning()
         isRecording = false
         queue.sync {}
+        level.reset()
         return arrival.withLock { heard }
     }
 
@@ -355,10 +375,12 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
         let time = DispatchTime(uptimeNanoseconds: UInt64(max(0, heardAt.seconds) * 1e9))
 
         try? sampleBuffer.dataBuffer?.withContiguousStorage { bytes in
+            let samples = bytes.bindMemory(to: Float.self)
             arrival.withLock {
-                heard.append(bytes.bindMemory(to: Float.self), heardAt: time)
+                heard.append(samples, heardAt: time)
                 arrival.broadcast()
             }
+            level.hear(samples)
         }
     }
 }
@@ -378,6 +400,8 @@ actor SttActor {
 
     private nonisolated let queue = DispatchSerialQueue(label: "com.wixfi.stt.capture", qos: .userInteractive)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    nonisolated let voiceLevel = VoiceLevel()
 
     private let logger = Logger(label: "com.wixfi.stt.stt")
     private let monitor: AudioDeviceMonitor
@@ -400,10 +424,13 @@ actor SttActor {
     var currentPermissions: PermissionSnapshot { permissions.value }
     var currentPendingTranscript: PendingTranscript? { pendingTranscript.value }
 
-    private var status = Broadcast(SttStatus.idle(detail: "Waiting to prepare"))
+    private var status = Broadcast(SttStatus.idle)
     private var permissions: Broadcast<PermissionSnapshot>
     private var pendingTranscript: Broadcast<PendingTranscript?>
-    private(set) var isCurrentlyCapturing = false
+    private var listening = Broadcast(false)
+    private(set) var isCurrentlyCapturing = false {
+        didSet { if isCurrentlyCapturing != oldValue { listening.send(isCurrentlyCapturing) } }
+    }
     private var isRestarting = false
     private var modelBackend: SttModelBackend = .cpu
     private var capturedSamples: [Float] = []
@@ -431,6 +458,7 @@ actor SttActor {
 
     func statusUpdates() -> AsyncStream<SttStatus> { status.subscribe() }
     func permissionUpdates() -> AsyncStream<PermissionSnapshot> { permissions.subscribe() }
+    func listeningUpdates() -> AsyncStream<Bool> { listening.subscribe() }
     func pendingTranscriptUpdates() -> AsyncStream<PendingTranscript?> { pendingTranscript.subscribe() }
 
     private func setStatus(_ newStatus: SttStatus) {
@@ -482,7 +510,7 @@ actor SttActor {
     // MARK: - Lifecycle
 
     func prepare() async {
-        guard !currentStatus.hasLoadedModels else { return }
+        guard !currentStatus.canStartCapture else { return }
         guard !currentStatus.isPreparing else { return }
         _ = refreshPermissionState()
         feedbackSoundPlayer.prepare()
@@ -632,6 +660,7 @@ actor SttActor {
         status.finish()
         permissions.finish()
         pendingTranscript.finish()
+        listening.finish()
         logger.info("STT shut down")
     }
 
@@ -668,12 +697,13 @@ actor SttActor {
     /// A download usually fails because the Mac is offline, so it repeats until it succeeds or another load
     /// replaces it. Files that are complete but do not load will not load next time either.
     private func handleLoadFailure(_ error: Error, attempt: Int = 1) {
-        setStatus(.error(error.localizedDescription))
         guard !AsrModels.modelsExist(at: Self.modelsDirectory(for: language), version: language.modelVersion) else {
+            setStatus(.error("The speech model did not load. Restart macSTT to try again."))
             logger.error("Model load failed: \(error)")
             return
         }
 
+        setStatus(.error("\(error.localizedDescription) Trying again…"))
         let delay = min(15 * attempt, 60)
         logger.error("Model download failed (attempt \(attempt)), next attempt in \(delay) s: \(error)")
         let generation = loadGeneration
@@ -694,15 +724,14 @@ actor SttActor {
         }
     }
 
-    /// Unified download + CPU-only load with single progress percentage.
-    /// Download phase = 0-90%, CPU load = 90%→Ready. ANE upgrade runs silently after.
+    /// Ready as soon as the model runs on the CPU. The faster Neural Engine version replaces it silently.
     private func downloadAndLoadWithProgress() async throws {
         loadGeneration += 1
         let generation = loadGeneration
         let language = language
         let superseded = loadTask
         superseded?.cancel()
-        setPreparingStatus(.checkingModelCache(language: language))
+        setPreparingStatus(.checkingModelCache)
 
         let task = Task {
             // Two loads must never write the same model folder.
@@ -732,7 +761,7 @@ actor SttActor {
         if !AsrModels.modelsExist(at: dir, version: version) {
             let startedAt = DispatchTime.now()
             logger.info("Downloading the \(language.rawValue) model")
-            setPreparingStatus(.downloadingModels(language: language, percent: 0))
+            setPreparingStatus(.downloadingModels(percent: 0))
 
             // The library counts the download as the first half of its progress.
             try await ModelHub.download(
@@ -740,7 +769,7 @@ actor SttActor {
                 to: dir.deletingLastPathComponent(),
                 variant: version == .v3 ? ParakeetEncoderPrecision.int8.rawValue : nil
             ) { [weak self] progress in
-                let percent = Int(min(progress.fractionCompleted * 2, 1) * 90)
+                let percent = Int(min(progress.fractionCompleted * 2, 1) * 100)
                 self?.reportDownloadProgress(percent, of: language, generation: generation)
             }
             try requireCurrentLoad(generation)
@@ -748,12 +777,7 @@ actor SttActor {
         }
 
         // CPU-only load — fast (~130ms), makes the app usable immediately
-        setPreparingStatus(.loadingModels(
-            language: language,
-            backend: .cpu,
-            detail: "Loading Core ML bundles",
-            percent: 92
-        ))
+        setPreparingStatus(.loadingModels)
         try await loadModels(language, computeUnits: .cpuOnly, generation: generation)
         setReadyStatus()
 
@@ -768,9 +792,9 @@ actor SttActor {
         queue.async {
             self.assumeIsolated { actor in
                 guard generation == actor.loadGeneration,
-                      case .preparing(.downloadingModels(_, let shown)) = actor.currentStatus,
+                      case .preparing(.downloadingModels(let shown)) = actor.currentStatus,
                       percent > shown else { return }
-                actor.setPreparingStatus(.downloadingModels(language: language, percent: percent))
+                actor.setPreparingStatus(.downloadingModels(percent: percent))
             }
         }
     }
@@ -846,7 +870,7 @@ actor SttActor {
         }
 
         recorder = nil
-        let newRecorder = try MicrophoneRecorder(device: device)
+        let newRecorder = try MicrophoneRecorder(device: device, level: voiceLevel)
         recorder = newRecorder
         logger.info("Microphone ready: \"\(device.name)\" (\(device.transport))")
         return newRecorder

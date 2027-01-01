@@ -7,20 +7,17 @@ enum AppAboutPanel {
         return options(
             appName: metadata.appName,
             shortVersion: metadata.shortVersion,
-            buildVersion: metadata.buildVersion,
-            icon: resolvedIcon(bundle: bundle)
+            buildVersion: metadata.buildVersion
         )
     }
 
     static func options(
         appName: String,
         shortVersion: String,
-        buildVersion: String,
-        icon: NSImage = fallbackIcon()
+        buildVersion: String
     ) -> [NSApplication.AboutPanelOptionKey: Any] {
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: appName,
-            .applicationIcon: icon,
             .credits: credits(for: "Private, local speech-to-text for macOS.")
         ]
 
@@ -94,18 +91,6 @@ enum AppAboutPanel {
         return trimmed.contains("$(") ? nil : trimmed
     }
 
-    private static func resolvedIcon(bundle: Bundle) -> NSImage {
-        if let applicationIcon = bundleIcon(bundle: bundle) {
-            return applicationIcon
-        }
-
-        if let projectIcon = projectIcon() {
-            return projectIcon
-        }
-
-        return fallbackIcon()
-    }
-
     private static func credits(for text: String) -> NSAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
@@ -119,63 +104,6 @@ enum AppAboutPanel {
                 .paragraphStyle: paragraphStyle
             ]
         )
-    }
-
-    private static func bundleIcon(bundle: Bundle) -> NSImage? {
-        guard bundle.bundleURL.pathExtension == "app" else {
-            return nil
-        }
-
-        let icon = NSWorkspace.shared.icon(forFile: bundle.bundlePath)
-        guard icon.isValid else {
-            return nil
-        }
-        return icon
-    }
-
-    private static func projectIcon() -> NSImage? {
-        guard let iconURL = projectIconAssetURL() else {
-            return nil
-        }
-
-        return NSImage(contentsOf: iconURL)
-    }
-
-    static func projectIconAssetURL(
-        fileManager: FileManager = .default,
-        projectRootURL: URL? = projectRootURL
-    ) -> URL? {
-        guard let projectRootURL else {
-            return nil
-        }
-
-        let appIconSetURL = projectRootURL
-            .appendingPathComponent("Sources/macSTT/Assets.xcassets")
-            .appendingPathComponent("AppIcon.appiconset")
-
-        guard
-            let assetURLs = try? fileManager.contentsOfDirectory(
-                at: appIconSetURL,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            )
-        else {
-            return nil
-        }
-
-        return assetURLs
-            .filter { $0.pathExtension.lowercased() == "png" }
-            .max { projectIconSortKey(for: $0) < projectIconSortKey(for: $1) }
-    }
-
-    private static func projectIconSortKey(for url: URL) -> (Int, Int, String) {
-        let fileName = url.deletingPathExtension().lastPathComponent.lowercased()
-        let scale = fileName.contains("@2x") ? 2 : 1
-        let logicalSize = fileName.firstMatch(of: /(\d+)x(\d+)/).flatMap { match in
-            Int(match.1)
-        } ?? 0
-
-        return (logicalSize * scale, logicalSize, fileName)
     }
 
     private static var projectRootURL: URL? {
@@ -197,41 +125,6 @@ enum AppAboutPanel {
         }
 
         return currentDirectoryURL
-    }
-
-    private static func fallbackIcon() -> NSImage {
-        let size = NSSize(width: 128, height: 128)
-        let image = NSImage(size: size, flipped: false) { rect in
-            let insetRect = rect.insetBy(dx: 10, dy: 10)
-            let backgroundPath = NSBezierPath(roundedRect: insetRect, xRadius: 28, yRadius: 28)
-            NSColor.windowBackgroundColor.setFill()
-            backgroundPath.fill()
-
-            NSColor.separatorColor.withAlphaComponent(0.35).setStroke()
-            backgroundPath.lineWidth = 1
-            backgroundPath.stroke()
-
-            guard let symbol = NSImage(
-                systemSymbolName: "waveform.badge.mic",
-                accessibilityDescription: nil
-            )?.withSymbolConfiguration(.init(pointSize: 44, weight: .regular)) else {
-                return true
-            }
-
-            let symbolSize = symbol.size
-            let symbolRect = NSRect(
-                x: rect.midX - symbolSize.width / 2,
-                y: rect.midY - symbolSize.height / 2,
-                width: symbolSize.width,
-                height: symbolSize.height
-            )
-
-            NSColor.labelColor.set()
-            symbol.draw(in: symbolRect)
-            return true
-        }
-        image.isTemplate = false
-        return image
     }
 }
 
@@ -390,7 +283,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         refreshPermissionState()
         syncTriggerMonitor(with: SttConfig.load())
-        statusItemController?.refreshLaunchAtLoginState()
     }
 
     /// Lets a transcription in progress reach the cursor before the app quits.
@@ -479,6 +371,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Quit macSTT", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
+        for (title, item) in [
+            ("Edit", NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")),
+            ("Window", NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")),
+        ] {
+            let menu = NSMenu(title: title)
+            menu.addItem(item)
+            let menuItem = NSMenuItem()
+            menuItem.submenu = menu
+            mainMenu.addItem(menuItem)
+        }
+
         NSApp.mainMenu = mainMenu
     }
 
@@ -488,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let permissions = await actor.currentPermissions
             let shouldShowReadyAfterPermissionRelaunch = AppLaunchBehavior.consumeReadyAfterPermissionRelaunch()
             if shouldShowReadyAfterPermissionRelaunch, permissions.allGranted {
-                self?.statusItemController?.enableLaunchAtLoginAfterPermissionRelaunchIfNeeded()
+                LaunchAtLogin.turnOnAfterPermissionRelaunch()
             }
             guard AppLaunchBehavior.shouldOpenSettingsOnLaunch(
                 for: permissions,
@@ -566,8 +469,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "Restart macSTT?"
-        alert.informativeText = "macOS applies Accessibility changes to global shortcuts after the app restarts."
+        alert.messageText = "Restart to finish"
+        alert.informativeText = "The shortcut works after macSTT restarts."
         alert.addButton(withTitle: "Restart")
         alert.addButton(withTitle: "Later")
         alert.window.preventsApplicationTerminationWhenModal = false

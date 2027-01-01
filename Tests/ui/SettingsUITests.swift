@@ -34,7 +34,8 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
             accessibility: .notDetermined
         )
     },
-    requestMicrophonePermission: @escaping @Sendable () async -> Bool = { false }
+    requestMicrophonePermission: @escaping @Sendable () async -> Bool = { false },
+    pendingTranscript: PendingTranscript? = nil
 ) -> SettingsViewController {
     let actor = SttActor(
         environment: SttEnvironment(
@@ -42,7 +43,7 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
             requestMicrophonePermission: requestMicrophonePermission,
             promptAccessibilityPermission: {},
             typeTextAtCursor: { _ in },
-            loadPendingTranscript: { nil },
+            loadPendingTranscript: { pendingTranscript },
             savePendingTranscript: { _ in }
         )
     )
@@ -66,13 +67,13 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
 
 @MainActor private func visibleTextValues(in view: NSView) -> [String] {
     descendants(of: NSTextField.self, in: view)
-        .filter { !$0.isHidden }
+        .filter { !$0.isHiddenOrHasHiddenAncestor }
         .map(\.stringValue)
 }
 
 @MainActor private func visibleButtonTitles(in view: NSView) -> [String] {
     descendants(of: NSButton.self, in: view)
-        .filter { !$0.isHidden }
+        .filter { !$0.isHiddenOrHasHiddenAncestor }
         .map(\.title)
 }
 
@@ -109,104 +110,55 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
     #expect(changeCount == 1)
 }
 
-@Test @MainActor func settingsUsesGroupedNativeRows() throws {
-    let controller = makeSettingsViewController()
-    let rootView = controller.view
-    rootView.layoutSubtreeIfNeeded()
-
-    _ = try #require(rootView as? NSStackView)
-    let groups = descendants(of: NSBox.self, in: rootView).filter { $0.boxType == .custom }
-
-    #expect(groups.count >= 3)
-    #expect(groups.allSatisfy { $0.cornerRadius == 8 })
-    #expect(groups.allSatisfy { $0.borderWidth == 0 })
-}
-
-@Test @MainActor func settingsLanguageUsesSegmentedControl() throws {
-    let controller = makeSettingsViewController()
-    let rootView = controller.view
-    rootView.layoutSubtreeIfNeeded()
-
-    let languageControl = try #require(descendants(of: NSSegmentedControl.self, in: rootView).first)
-
-    #expect(languageControl.segmentCount == 2)
-    #expect(languageControl.label(forSegment: 0) == "English")
-    #expect(languageControl.label(forSegment: 1) == "Multilingual")
-    #expect(languageControl.selectedSegment == 0)
-}
-
-@Test @MainActor func settingsPrimaryRowsRemainVisible() throws {
-    let controller = makeSettingsViewController()
-    let rootView = controller.view
-    rootView.layoutSubtreeIfNeeded()
-
-    let textValues = visibleTextValues(in: rootView)
-
-    for title in ["Settings", "Trigger", "Language", "Microphone", "Accessibility", "Model"] {
-        #expect(textValues.contains(title))
+/// The settings follow the state of the app through streams, so a change needs a moment to arrive.
+@MainActor private func eventually(_ condition: () -> Bool) async throws -> Bool {
+    for _ in 0..<200 {
+        if condition() { return true }
+        try await Task.sleep(for: .milliseconds(20))
     }
-    #expect(!textValues.contains("General"))
-    #expect(!textValues.contains("Permissions"))
-    #expect(!textValues.contains("Status"))
-    #expect(!textValues.contains("macSTT"))
-    #expect(!textValues.contains("Input Monitoring"))
-    #expect(!textValues.contains("Activation"))
+    return false
 }
 
-@Test @MainActor func settingsUsesOnlyHeaderIcon() throws {
-    let controller = makeSettingsViewController()
-    let rootView = controller.view
-    rootView.layoutSubtreeIfNeeded()
+@Test @MainActor func settingsOffersBothLanguages() throws {
+    let languages = try #require(descendants(of: NSSegmentedControl.self, in: makeSettingsViewController().view).first)
 
-    #expect(descendants(of: NSImageView.self, in: rootView).count == 1)
+    #expect((0..<languages.segmentCount).map(languages.label(forSegment:)) == ["English", "25 languages"])
+    #expect(languages.selectedSegment == 0)
 }
 
-@Test @MainActor func settingsPermissionRowsShowStateAndActions() async throws {
-    let controller = makeSettingsViewController()
-    let rootView = controller.view
-    var textValues = [String]()
-    var buttonTitles = [String]()
-
-    for _ in 0..<20 {
-        rootView.layoutSubtreeIfNeeded()
-        textValues = visibleTextValues(in: rootView)
-        buttonTitles = visibleButtonTitles(in: rootView)
-        if textValues.contains("Granted"), buttonTitles.contains("Allow") {
-            break
-        }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-
-    #expect(textValues.contains("Granted"))
-    #expect(textValues.contains("Not Requested"))
-    #expect(buttonTitles.contains("Allow"))
-}
-
-@Test @MainActor func settingsPollsPermissionStateChanges() async throws {
+@Test @MainActor func settingsAsksOnlyForMissingPermissions() async throws {
     let permissions = LockedPermissionSnapshot(
-        PermissionSnapshot(microphone: .notDetermined, accessibility: .granted)
+        PermissionSnapshot(microphone: .notDetermined, accessibility: .denied)
     )
-    let controller = makeSettingsViewController(
-        permissionSnapshot: { permissions.current() }
-    )
-    let rootView = controller.view
+    let controller = makeSettingsViewController(permissionSnapshot: { permissions.current() })
+    let view = controller.view
+
+    #expect(try await eventually {
+        visibleTextValues(in: view).contains("Allow access to start")
+            && visibleButtonTitles(in: view).contains("Allow")
+            && visibleButtonTitles(in: view).contains("Open Settings")
+    })
 
     permissions.set(PermissionSnapshot(microphone: .granted, accessibility: .granted))
 
-    var textValues = [String]()
-    var buttonTitles = [String]()
-    for _ in 0..<20 {
-        rootView.layoutSubtreeIfNeeded()
-        textValues = visibleTextValues(in: rootView)
-        buttonTitles = visibleButtonTitles(in: rootView)
-        if textValues.filter({ $0 == "Granted" }).count >= 2, !buttonTitles.contains("Allow") {
-            break
-        }
-        try await Task.sleep(for: .milliseconds(100))
-    }
+    #expect(try await eventually {
+        !visibleTextValues(in: view).contains("Microphone") && !visibleTextValues(in: view).contains("Accessibility")
+    })
+}
 
-    #expect(textValues.filter { $0 == "Granted" }.count >= 2)
-    #expect(!buttonTitles.contains("Allow"))
+@Test @MainActor func settingsKeepsTextThatWasNotTyped() async throws {
+    let controller = makeSettingsViewController(
+        pendingTranscript: PendingTranscript(text: "See you at three", failureReason: "")
+    )
+    let view = controller.view
+
+    #expect(try await eventually { visibleTextValues(in: view).contains("See you at three") })
+    #expect(visibleButtonTitles(in: view).contains("Copy"))
+
+    let delete = try #require(descendants(of: NSButton.self, in: view).first { $0.title == "Delete" })
+    delete.performClick(nil)
+
+    #expect(try await eventually { !visibleTextValues(in: view).contains("See you at three") })
 }
 
 @Test @MainActor func settingsStopsPollingGrantedPermissionsWhileHidden() async throws {

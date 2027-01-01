@@ -1,9 +1,13 @@
+<p align="center">
+  <img src=".github/assets/macstt-icon.png" alt="" width="128">
+</p>
+
 # macSTT
 
 `macSTT` is a macOS-native speech-to-text app for dictation. It listens for a configured trigger, captures microphone audio, runs local speech-to-text, and types the final transcript at the current cursor location.
 
 <p align="center">
-  <img src=".github/assets/macstt-settings.jpg" alt="macSTT settings window" width="437">
+  <img src=".github/assets/macstt-settings.png" alt="macSTT settings window in light and dark appearance" width="824">
 </p>
 
 ## Why It Matters
@@ -19,21 +23,20 @@
 Released builds install as a standard `.app` bundle and update themselves with Sparkle:
 
 - A new version is downloaded in the background and runs the next time the app starts. If an even newer one comes out first, it takes its place.
-- With Auto-Update turned off in Settings, the app asks at launch before it installs the new version.
+- With `Update automatically` turned off in Settings, the app asks at launch before it installs the new version.
 - `Settings` and the menu show the current state and can check for, or restart into, an update at any time.
 
 ## Quick Start
 
 1. Download the latest DMG and move `macSTT.app` to `/Applications`.
-2. Launch the app and grant microphone permission.
-3. Grant Accessibility permission so the app can type into other apps.
-4. Choose your trigger in Settings and wait for model status to reach `Ready`.
-5. Put the cursor in any app, trigger capture, speak, and let `macSTT` type the transcript.
+2. Launch the app and allow the microphone and Accessibility, which lets it type into other apps.
+3. Choose your shortcut. Settings show when the speech model is downloaded.
+4. Put the cursor in any app, press the shortcut, speak, and press it again. `macSTT` types the text.
 
 ## Development Requirements
 
 - macOS 15+
-- Xcode 16+
+- Xcode 26+
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
 - [Fastlane](https://fastlane.tools): `brew install fastlane`
 
@@ -58,11 +61,11 @@ Development builds run via `swift run` rather than a bundled `.app`.
 CODE_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./run.sh
 ```
 
-Features like `Launch at Login` require a bundled `.app`; in dev mode the control is shown but disabled.
+`Open at login` requires a bundled `.app`; in dev mode the control is shown but disabled.
 
 ## Runtime Notes
 
-- Model status is shown in Settings as `Initializing`, `Checking Models`, `Downloading Models`, `Loading Models`, `Ready`, or `Error`.
+- Settings and the menu show the one thing to do next, such as `Press ⌃⌥S and speak` or `Allow access to start`.
 - Models are stored under `~/Library/Application Support/macSTT/Models`. A failed download repeats on its own and continues where it stopped.
 - A recording starts and ends at the moment you press the trigger, even when the Mac is busy.
 - Logs are kept for six months in `~/Library/Logs/macSTT`, one file per month. They hold timings, devices, and errors, never what you said.
