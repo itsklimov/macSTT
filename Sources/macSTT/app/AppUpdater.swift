@@ -330,10 +330,7 @@ final class AppUpdater: NSObject {
         pendingAnswer = reply
         Task {
             await waitForDictation?()
-            // A modal alert started from a task would hold up every other task, even the one that quits the app.
-            RunLoop.main.perform {
-                MainActor.assumeIsolated { self.presentQuestion(about: item) }
-            }
+            performOnMainRunLoop { self.presentQuestion(about: item) }
         }
     }
 

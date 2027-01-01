@@ -268,6 +268,13 @@ enum AppPermissionRelaunchPrompt {
     }
 }
 
+/// For alerts and for quitting. Both hold up their caller, and when that is a task or a main queue block,
+/// nothing else on the main queue runs until they return. Quitting then waits for itself forever.
+@MainActor
+func performOnMainRunLoop(_ body: @escaping @MainActor () -> Void) {
+    RunLoop.main.perform { MainActor.assumeIsolated(body) }
+}
+
 enum AppRelauncher {
     static func relaunchScript(bundlePath: String, processIdentifier: Int32) -> String {
         """
@@ -548,7 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.syncTriggerMonitor(with: SttConfig.load())
                 if shouldPromptForRelaunch {
                     self?.permissionRelaunchPromptShown = true
-                    self?.presentPermissionRelaunchPrompt()
+                    performOnMainRunLoop { self?.presentPermissionRelaunchPrompt() }
                 }
             }
         }
@@ -563,6 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "macOS applies Accessibility changes to global shortcuts after the app restarts."
         alert.addButton(withTitle: "Restart")
         alert.addButton(withTitle: "Later")
+        alert.window.preventsApplicationTerminationWhenModal = false
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
