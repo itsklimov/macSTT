@@ -1,0 +1,16 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>itsSTT</title>
+        <item>
+            <title>0.2.0</title>
+            <pubDate>Fri, 01 Jan 2027 03:21:37 -0800</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/itsklimov/itsstt/releases/tag/v0.2.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>36</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink>https://itsklimov.github.io/itsstt/itsSTT-0.2.0.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/itsklimov/itsstt/releases/download/v0.2.0/itsSTT-0.2.0.dmg" length="7382450" type="application/octet-stream" sparkle:edSignature="FbVNWtphFoiyArbfQJK10KVjHSpK58EbMZPPXQCgxysq9pOi/GkvZdDOgApo2ze2yAhliVEsBjXLb3eSjZbfDg=="/>
+        </item>
+    </channel>
+</rss>
