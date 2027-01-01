@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>itsSTT: free voice typing for Mac, private and offline</title>
+<meta name="description" content="Press a key, talk, and your words appear in any Mac app. itsSTT is free, open source speech to text that runs on your Mac. Private, offline, 25 languages.">
+<link rel="canonical" href="https://itsklimov.github.io/itsstt/">
+<link rel="icon" type="image/png" href="img/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="itsSTT. You talk. Your Mac types.">
+<meta property="og:description" content="Free, private and offline voice typing for Mac. Press a key, talk, and your words appear in any app.">
+<meta property="og:url" content="https://itsklimov.github.io/itsstt/">
+<meta property="og:image" content="https://itsklimov.github.io/itsstt/img/itsstt.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"itsSTT","alternateName":"macSTT","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS 15 or newer","description":"Free, private and offline voice typing for Mac. Speech to text in 25 languages, typed into any app.","url":"https://itsklimov.github.io/itsstt/","downloadUrl":"https://github.com/itsklimov/itsstt/releases/latest/download/itsSTT.dmg","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Nikolay Klimov","url":"https://itsklimov.com"}}
+</script>
+<style>
+:root { color-scheme: light dark;
+  --canvas: light-dark(#f3f4f8, #14161d); --ink: light-dark(#14161f, #f2f4fa); --muted: light-dark(#5d6374, #9ba2b5);
+  --surface: light-dark(#fff, #1e212b); --line: light-dark(#14161f14, #ffffff14); --accent: light-dark(#4a5ce8, #6272f8);
+  --caret: light-dark(#f08a3c, #ffc387); --echo: light-dark(#c3ccff, #2a3690); }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--canvas); color: var(--ink); font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 1040px; margin: 0 auto; padding: 56px 28px 40px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 650; font-size: 20px; letter-spacing: -.01em; }
+.brand img { width: 44px; height: 44px; }
+.hero { padding: 72px 0 88px; }
+h1 { font-size: clamp(46px, 9.2vw, 104px); line-height: 1.0; letter-spacing: -.045em; font-weight: 720; }
+.wave { display: block; width: min(330px, 76%); height: auto; margin: 0 0 30px -4px; overflow: visible; }
+.wave .voice { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.3s .15s cubic-bezier(.3,.1,.2,1) forwards; }
+.wave .echo { opacity: 0; animation: show .8s 1s forwards; }
+.wave .caret { fill: var(--caret); animation: blink 1.1s 1.4s 10; }
+@keyframes draw { to { stroke-dashoffset: 0 } } @keyframes show { to { opacity: 1 } }
+@keyframes blink { 0%, 45%, 100% { opacity: 1 } 55%, 90% { opacity: .15 } }
+.lead { max-width: 33em; margin: 26px 0 34px; font-size: 21px; color: var(--muted); }
+.download { display: inline-block; padding: 14px 26px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; transition: filter .15s; }
+.download:hover { filter: brightness(1.1); } a:focus-visible { outline: 3px solid var(--caret); outline-offset: 3px; }
+.fine { margin-top: 12px; font-size: 15px; color: var(--muted); }
+.look { display: grid; grid-template-columns: minmax(0, 400px) 1fr; gap: 64px; align-items: center; }
+.look img { width: 100%; height: auto; display: block; filter: drop-shadow(0 22px 44px #0e123038); }
+dl { display: grid; gap: 26px; } dt { font-weight: 650; font-size: 20px; letter-spacing: -.01em; } dd { color: var(--muted); max-width: 30em; }
+.steps { margin: 96px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; }
+.steps li { padding: 28px; } .steps li + li { border-left: 1px solid var(--line); } .steps b { display: block; font-size: 20px; } .steps span { color: var(--muted); }
+kbd { font: inherit; font-size: .9em; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); background: light-dark(#eceef5, #2e3342); color: var(--ink); letter-spacing: .08em; white-space: nowrap; }
+footer { margin-top: 72px; padding-top: 24px; border-top: 1px solid var(--line); font-size: 15px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 24px; }
+footer a { color: inherit; } footer span { margin-right: auto; }
+@media (max-width: 760px) { main { padding-top: 28px } .hero { padding: 48px 0 64px } .look { grid-template-columns: 1fr; gap: 44px } .steps { grid-template-columns: 1fr; margin-top: 64px } .steps li + li { border-left: 0; border-top: 1px solid var(--line) } }
+@media (prefers-reduced-motion: reduce) { .wave * { animation: none !important; stroke-dashoffset: 0 !important; opacity: 1 !important } }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img src="img/icon.png" alt="" width="44" height="44">itsSTT</div>
+  <section class="hero">
+    <svg class="wave" viewBox="0 0 330 112" fill="none" aria-hidden="true">
+      <defs><linearGradient id="v" x1="0" x2="1"><stop stop-color="#5b4bff"/><stop offset=".55" stop-color="#5d8dff"/><stop offset="1" stop-color="#9cc4ff"/></linearGradient></defs>
+      <path class="echo" d="M10 57C70 57 88 88 122 88S172 26 206 26s42 26 58 26" stroke="var(--echo)" stroke-width="8" stroke-linecap="round"/>
+      <path class="voice" pathLength="1" d="M10 57C58 57 60 9 92 9s52 94 88 94 48-62 84-62" stroke="url(#v)" stroke-width="13" stroke-linecap="round"/>
+      <rect class="caret" x="298" y="8" width="11" height="96" rx="5.5"/>
+    </svg>
+    <h1>You talk.<br>Your Mac types.</h1>
+    <p class="lead">Press a key, say what you mean, press it again. Your words appear at the cursor, in whatever app you are in. Free, and nothing you say leaves your Mac.</p>
+    <a class="download" href="https://github.com/itsklimov/itsstt/releases/latest/download/itsSTT.dmg">Download for Mac</a>
+    <p class="fine">macOS 15 or newer. Open source. No account.</p>
+  </section>
+  <section class="look">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/settings-dark.png">
+      <img src="img/settings-light.png" width="800" height="896" alt="The itsSTT settings window: shortcut, language, open at login, update automatically">
+    </picture>
+    <dl>
+      <div><dt>Faster than you can read it back</dt><dd>On an M2 Max, three and a half minutes of speech become text in 0.7 seconds.</dd></div>
+      <div><dt>Private because it is local</dt><dd>The speech to text runs on your Mac. Your voice is never uploaded, and it works without internet once the model is downloaded.</dd></div>
+      <div><dt>Understands 25 languages</dt><dd>Pick English for the best accuracy, or let it recognize 25 European languages by itself.</dd></div>
+      <div><dt>Keeps itself new</dt><dd>Updates download in the background and are there the next time it starts.</dd></div>
+    </dl>
+  </section>
+  <ol class="steps">
+    <li><b>Install</b><span>Open the DMG and move itsSTT to Applications.</span></li>
+    <li><b>Allow</b><span>The microphone to hear you, Accessibility to type for you.</span></li>
+    <li><b>Talk</b><span>Press <kbd>⌃⌥S</kbd>, speak, and press it again.</span></li>
+  </ol>
+  <footer><span>itsSTT, say “it’s S-T-T”. Formerly macSTT.</span><a href="https://github.com/itsklimov/itsstt">Source on GitHub</a><a href="https://github.com/itsklimov/itsstt/releases">What’s new</a><a href="https://itsklimov.com">Made by Nikolay Klimov</a></footer>
+</main>
+</body>
+</html>
