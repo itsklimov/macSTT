@@ -5,13 +5,19 @@ import Testing
 private final class LockedPermissionSnapshot: @unchecked Sendable {
     private let lock = NSLock()
     private var snapshot: PermissionSnapshot
+    private var reads = 0
+
+    var readCount: Int { lock.withLock { reads } }
 
     init(_ snapshot: PermissionSnapshot) {
         self.snapshot = snapshot
     }
 
     func current() -> PermissionSnapshot {
-        lock.withLock { snapshot }
+        lock.withLock {
+            reads += 1
+            return snapshot
+        }
     }
 
     func set(_ snapshot: PermissionSnapshot) {
@@ -184,6 +190,7 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
         permissionSnapshot: { permissions.current() }
     )
     let rootView = controller.view
+    controller.viewDidAppear()
 
     permissions.set(PermissionSnapshot(microphone: .granted, accessibility: .granted))
 
@@ -201,4 +208,19 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
 
     #expect(textValues.filter { $0 == "Granted" }.count >= 2)
     #expect(!buttonTitles.contains("Allow"))
+}
+
+@Test @MainActor func settingsDoesNotPollPermissionsWhileHidden() async throws {
+    let permissions = LockedPermissionSnapshot(
+        PermissionSnapshot(microphone: .notDetermined, accessibility: .granted)
+    )
+    let controller = makeSettingsViewController(
+        permissionSnapshot: { permissions.current() }
+    )
+    _ = controller.view
+    let readsAfterLoad = permissions.readCount
+
+    try await Task.sleep(for: .milliseconds(700))
+
+    #expect(permissions.readCount == readsAfterLoad)
 }

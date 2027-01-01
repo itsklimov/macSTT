@@ -312,7 +312,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(await actor.currentPendingTranscript == nil)
 }
 
-@Test func sttActorBatchFinalizesShortRecordingsWhenAudioExists() async {
+@Test func sttActorPadsShortRecordingsToRecognizerMinimum() async {
     let environmentBox = SttEnvironmentBox(
         snapshot: PermissionSnapshot(microphone: .granted, accessibility: .granted)
     )
@@ -336,7 +336,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
 
     let transcription = await transcriptionBox.snapshot()
     #expect(transcription.callCount == 1)
-    #expect(transcription.lastSampleCount == 15_999)
+    #expect(transcription.lastSampleCount == 16_000)
     #expect(environmentBox.typedTextsSnapshot() == ["Short transcript"])
     #expect(await actor.currentPendingTranscript == nil)
 }
