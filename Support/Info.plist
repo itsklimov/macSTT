@@ -20,19 +20,23 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>MacSTTEnableSparkle</key>
+	<string>$(ENABLE_SPARKLE)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>macSTT uses the microphone to capture audio for local speech-to-text transcription.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
-	<key>MacSTTEnableSparkle</key>
-	<string>$(ENABLE_SPARKLE)</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 	<key>SUFeedURL</key>
 	<string>$(SPARKLE_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_ED_KEY)</string>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUAutomaticallyUpdate</key>
-	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>14400</integer>
+	<key>SUScheduledImpatientCheckInterval</key>
+	<integer>14400</integer>
 </dict>
 </plist>

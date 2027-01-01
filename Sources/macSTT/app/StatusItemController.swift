@@ -182,6 +182,7 @@ private final class LaunchAtLoginMenuItemView: MenuRowView {
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let sttActor: SttActor
+    private let updater: AppUpdater?
     private let openSettings: @MainActor () -> Void
     private let logger = Logger(label: "com.wixfi.stt.app")
     private let isAppBundle = Bundle.main.bundlePath.hasSuffix(".app")
@@ -190,6 +191,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var statusSummaryItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem?
     private var launchAtLoginView: LaunchAtLoginMenuItemView?
+    private var updateView: MenuActionItemView?
     private var statusTask: Task<Void, Never>?
     private var permissionTask: Task<Void, Never>?
     private var pendingTranscriptTask: Task<Void, Never>?
@@ -202,9 +204,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     init(
         sttActor: SttActor,
+        updater: AppUpdater?,
         openSettings: @escaping @MainActor () -> Void
     ) {
         self.sttActor = sttActor
+        self.updater = updater
         self.openSettings = openSettings
         super.init()
         setupStatusItem()
@@ -242,6 +246,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         updateLaunchAtLoginMenuItem()
+        refreshUpdateItem()
     }
 
     fileprivate static func makeMenuIcon(systemName: String) -> NSImage? {
@@ -291,6 +296,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         settingsItemView.update(isEnabled: true, toolTip: nil)
         settingsItem.view = settingsItemView
         menu.addItem(settingsItem)
+
+        if updater != nil {
+            let updateView = MenuActionItemView(frame: NSRect(x: 0, y: 0, width: MenuRowMetrics.width, height: MenuRowMetrics.height))
+            updateView.onActivate = { [weak self] in
+                self?.statusItem.menu?.cancelTracking()
+                self?.updateItemSelected()
+            }
+            let updateItem = NSMenuItem()
+            updateItem.view = updateView
+            menu.addItem(updateItem)
+            self.updateView = updateView
+            refreshUpdateItem()
+        }
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "", action: nil, keyEquivalent: "q")
@@ -362,6 +380,25 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             )
         default:
             launchAtLoginView.update(isOn: false, isEnabled: true, toolTip: nil)
+        }
+    }
+
+    func refreshUpdateItem() {
+        guard let updater, let updateView else { return }
+        updateView.configure(
+            icon: Self.makeMenuIcon(systemName: "arrow.triangle.2.circlepath"),
+            title: updater.state.menuTitle
+        )
+        updateView.update(isEnabled: !updater.state.isBusy, toolTip: nil)
+    }
+
+    private func updateItemSelected() {
+        guard let updater else { return }
+        if updater.state.installTitle != nil {
+            updater.install()
+        } else {
+            openSettings()
+            updater.check()
         }
     }
 

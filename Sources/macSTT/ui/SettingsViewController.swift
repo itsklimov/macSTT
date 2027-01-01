@@ -18,6 +18,7 @@ final class SettingsViewController: NSViewController {
     var onRecordingChanged: ((Bool) -> Void)?
 
     private let sttActor: SttActor
+    private let updater: AppUpdater?
     private let triggerRecorder: TriggerRecorderView
     private var statusTask: Task<Void, Never>?
     private var permissionTask: Task<Void, Never>?
@@ -47,13 +48,17 @@ final class SettingsViewController: NSViewController {
     private let accessibilityStateLabel = NSTextField(labelWithString: "Checking…")
     private let microphoneActionButton = NSButton(title: "", target: nil, action: nil)
     private let accessibilityActionButton = NSButton(title: "", target: nil, action: nil)
+    private let autoUpdateSwitch = NSSwitch()
+    private let updateStateLabel = NSTextField(labelWithString: "")
+    private let updateButton = NSButton(title: "", target: nil, action: nil)
     private let recoveryContainer = NSStackView()
     private let recoveryReasonLabel = NSTextField(wrappingLabelWithString: "")
     private let recoveryTextView = NSTextView()
     private let recoveryScrollView = NSScrollView()
 
-    init(sttActor: SttActor, initialConfig: SttConfig = SttConfig.load()) {
+    init(sttActor: SttActor, initialConfig: SttConfig = SttConfig.load(), updater: AppUpdater? = nil) {
         self.sttActor = sttActor
+        self.updater = updater
         self.config = initialConfig
         self.triggerRecorder = TriggerRecorderView(initialTriggers: initialConfig.triggers)
         super.init(nibName: nil, bundle: nil)
@@ -181,6 +186,9 @@ final class SettingsViewController: NSViewController {
         ]))
         stack.addArrangedSubview(recoveryContainer)
         stack.addArrangedSubview(makeSettingsGroup(rows: [makeStatusGroup()]))
+        if updater != nil {
+            stack.addArrangedSubview(makeUpdatesGroup())
+        }
 
         self.view = stack
 
@@ -261,6 +269,19 @@ final class SettingsViewController: NSViewController {
             case .denied:
                 Self.openPrivacySettings(anchor: "Privacy_Accessibility")
             }
+        }
+    }
+
+    @objc private func autoUpdateChanged() {
+        updater?.setInstallsAutomatically(autoUpdateSwitch.state == .on)
+    }
+
+    @objc private func updateAction() {
+        guard let updater else { return }
+        if updater.state.installTitle != nil {
+            updater.install()
+        } else {
+            updater.check()
         }
     }
 
@@ -447,6 +468,20 @@ final class SettingsViewController: NSViewController {
         resizeWindowToFitContent()
     }
 
+    func renderUpdates() {
+        guard let updater else { return }
+        autoUpdateSwitch.state = updater.installsAutomatically ? .on : .off
+        renderUpdateState(updater.state)
+    }
+
+    private func renderUpdateState(_ state: UpdateState) {
+        updateStateLabel.stringValue = state.statusText
+        updateStateLabel.toolTip = state.failure
+        updateStateLabel.textColor = state.failure == nil ? .secondaryLabelColor : .systemRed
+        updateButton.title = state.installTitle ?? (state.failure == nil ? "Check Now" : "Try Again")
+        updateButton.isHidden = state.isBusy
+    }
+
     private func missingPermissionSummary(_ permissions: PermissionSnapshot) -> String {
         var missing = [String]()
         if permissions.microphone != .granted {
@@ -614,6 +649,32 @@ final class SettingsViewController: NSViewController {
             title: "Model",
             trailingView: statusValueStack
         )
+    }
+
+    private func makeUpdatesGroup() -> NSView {
+        autoUpdateSwitch.controlSize = .small
+        autoUpdateSwitch.target = self
+        autoUpdateSwitch.action = #selector(autoUpdateChanged)
+        autoUpdateSwitch.toolTip = "New versions are installed the next time macSTT starts. When this is off, macSTT asks first."
+        autoUpdateSwitch.setAccessibilityLabel("Auto-Update")
+
+        updateStateLabel.font = .labelFont(ofSize: 12)
+        updateStateLabel.lineBreakMode = .byTruncatingTail
+        updateButton.font = .labelFont(ofSize: 12)
+        updateButton.bezelStyle = .rounded
+        updateButton.controlSize = .small
+        updateButton.target = self
+        updateButton.action = #selector(updateAction)
+        updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        renderUpdates()
+
+        let version = AppAboutPanel.options()[.applicationVersion] as? String ?? ""
+        let stateView = NSStackView(views: [updateStateLabel, updateButton])
+        stateView.spacing = 8
+        return makeSettingsGroup(rows: [
+            makeSettingsRow(title: "Auto-Update", trailingView: autoUpdateSwitch),
+            makeSettingsRow(title: "Version \(version)", trailingView: stateView),
+        ])
     }
 
     private func configureRecoveryContainer(buttonRow: NSStackView) {

@@ -177,18 +177,6 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(script.contains("/usr/bin/open -n '/Applications/mac'\\''STT.app'"))
 }
 
-@Test @MainActor func appActivationPolicyUsesRegularModeForVisibleWindowsAndUpdates() {
-    #expect(
-        AppActivationPolicy.target(settingsWindowVisible: false, sparkleUpdateSessionActive: false) == .accessory
-    )
-    #expect(
-        AppActivationPolicy.target(settingsWindowVisible: true, sparkleUpdateSessionActive: false) == .regular
-    )
-    #expect(
-        AppActivationPolicy.target(settingsWindowVisible: false, sparkleUpdateSessionActive: true) == .regular
-    )
-}
-
 @Test @MainActor func settingsWindowUsesFixedWidth() {
     let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 460))
     let screenFrame = NSRect(x: 0, y: 0, width: 1600, height: 1000)
@@ -242,9 +230,32 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     )
 }
 
-@Test func sparkleSupportLaunchCheckRequiresAutomaticChecksEnabled() {
-    #expect(SparkleSupport.shouldPerformInitialUpdateCheck(automaticallyChecksForUpdates: true) == true)
-    #expect(SparkleSupport.shouldPerformInitialUpdateCheck(automaticallyChecksForUpdates: false) == false)
+@Test func updateFeedPicksTheNewestBuildThisMacCanRun() {
+    let feed = Data("""
+    <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+    <item><sparkle:version>9</sparkle:version><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion></item>
+    <item><sparkle:version>10</sparkle:version></item>
+    <item><sparkle:version>11</sparkle:version><sparkle:minimumSystemVersion>28.0</sparkle:minimumSystemVersion></item>
+    </channel></rss>
+    """.utf8)
+
+    #expect(UpdateFeed.newestBuild(in: feed, macOS: "27.4.0") == "10")
+    #expect(UpdateFeed.newestBuild(in: feed, macOS: "28.0.0") == "11")
+    #expect(UpdateFeed.newestBuild(in: Data("<html>".utf8), macOS: "27.4.0") == nil)
+}
+
+@Test func appUpdateMarkerConfirmsTheUpdateOnce() {
+    let suiteName = "macSTTTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    #expect(AppUpdateMarker.consume(currentBuild: "33", defaults: defaults) == nil)
+    AppUpdateMarker.begin(build: "34", defaults: defaults)
+    #expect(AppUpdateMarker.consume(currentBuild: "34", defaults: defaults) == .updated)
+    #expect(AppUpdateMarker.consume(currentBuild: "34", defaults: defaults) == nil)
+
+    AppUpdateMarker.begin(build: "34", defaults: defaults)
+    #expect(AppUpdateMarker.consume(currentBuild: "33", defaults: defaults)?.failure != nil)
 }
 
 @Test func appRunMarkerReportsARunThatNeverEnded() {

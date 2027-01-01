@@ -1,6 +1,5 @@
 import AppKit
 import Logging
-@preconcurrency import Sparkle
 
 enum AppAboutPanel {
     static func options(bundle: Bundle = .main) -> [NSApplication.AboutPanelOptionKey: Any] {
@@ -318,120 +317,6 @@ enum AppRunMarker {
     }
 }
 
-enum AppActivationPolicy {
-    @MainActor
-    static func target(settingsWindowVisible: Bool, sparkleUpdateSessionActive: Bool) -> NSApplication.ActivationPolicy {
-        (settingsWindowVisible || sparkleUpdateSessionActive) ? .regular : .accessory
-    }
-}
-
-enum SparkleSupport {
-    static func isEnabled(bundle: Bundle = .main) -> Bool {
-        isEnabled(infoDictionary: bundle.infoDictionary ?? [:])
-    }
-
-    static func isEnabled(infoDictionary: [String: Any]) -> Bool {
-        guard
-            sanitized(infoDictionary["MacSTTEnableSparkle"] as? String) == "YES",
-            sanitized(infoDictionary["SUFeedURL"] as? String) != nil,
-            sanitized(infoDictionary["SUPublicEDKey"] as? String) != nil
-        else {
-            return false
-        }
-
-        return true
-    }
-
-    @MainActor
-    static func makeUpdaterController(
-        bundle: Bundle = .main,
-        updaterDelegate: SPUUpdaterDelegate? = nil,
-        userDriverDelegate: SPUStandardUserDriverDelegate? = nil
-    ) -> SPUStandardUpdaterController? {
-        guard isEnabled(bundle: bundle) else {
-            return nil
-        }
-
-        return SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: updaterDelegate,
-            userDriverDelegate: userDriverDelegate
-        )
-    }
-
-    @MainActor
-    static func performInitialUpdateCheckIfNeeded(_ updaterController: SPUStandardUpdaterController?) {
-        guard
-            let updaterController,
-            shouldPerformInitialUpdateCheck(automaticallyChecksForUpdates: updaterController.updater.automaticallyChecksForUpdates)
-        else {
-            return
-        }
-
-        updaterController.updater.checkForUpdatesInBackground()
-    }
-
-    static func shouldPerformInitialUpdateCheck(automaticallyChecksForUpdates: Bool) -> Bool {
-        automaticallyChecksForUpdates
-    }
-
-    private static func sanitized(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-
-        return trimmed.contains("$(") ? nil : trimmed
-    }
-}
-
-final class SparkleUserDriverDelegateProxy: NSObject, SPUStandardUserDriverDelegate {
-    private weak var appDelegate: AppDelegate?
-
-    init(appDelegate: AppDelegate) {
-        self.appDelegate = appDelegate
-    }
-
-    var supportsGentleScheduledUpdateReminders: Bool {
-        true
-    }
-
-    func standardUserDriverWillHandleShowingUpdate(
-        _ handleShowingUpdate: Bool,
-        forUpdate update: SUAppcastItem,
-        state: SPUUserUpdateState
-    ) {
-        guard handleShowingUpdate else { return }
-
-        Task { @MainActor [weak appDelegate] in
-            appDelegate?.handleSparkleWillShowUpdate(update)
-        }
-    }
-
-    func standardUserDriverWillFinishUpdateSession() {
-        Task { @MainActor [weak appDelegate] in
-            appDelegate?.handleSparkleDidFinishUpdateSession()
-        }
-    }
-}
-
-private final class SparkleLog: NSObject, SPUUpdaterDelegate {
-    private let logger = Logger(label: "com.wixfi.stt.updates")
-
-    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        logger.info("Update \(item.displayVersionString) found")
-    }
-
-    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
-        logger.info("Installing update \(item.displayVersionString)")
-    }
-
-    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        // Sparkle also reports "already up to date" here.
-        guard (error as NSError).code != Int(SUError.noUpdateError.rawValue) else { return }
-        logger.error("Update failed: \(error)")
-    }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sttActor: SttActor?
@@ -440,16 +325,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var triggerMonitor: TriggerMonitor?
     private var permissionObserverTask: Task<Void, Never>?
     private var permissionRelaunchPromptShown = false
-    private var sparkleUpdateSessionActive = false
     private var latencyActivity: NSObjectProtocol?
 
     private let logger = Logger(label: "com.wixfi.stt.app")
-    private let sparkleLog = SparkleLog()
-    private lazy var sparkleUserDriverDelegate = SparkleUserDriverDelegateProxy(appDelegate: self)
-    private lazy var updaterController = SparkleSupport.makeUpdaterController(
-        updaterDelegate: sparkleLog,
-        userDriverDelegate: sparkleUserDriverDelegate
-    )
+    private let updater = AppUpdater(bundle: .main)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         logLaunch()
@@ -459,13 +338,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             options: .userInitiatedAllowingIdleSystemSleep,
             reason: "A capture has to start the moment the trigger is pressed"
         )
-        SparkleSupport.performInitialUpdateCheckIfNeeded(updaterController)
         setupMainMenu()
         setupApplication()
         refreshPermissionState()
         presentSettingsIfNeededOnLaunch()
-
-        logger.info("Sparkle updater \(self.updaterController == nil ? "disabled" : "enabled") for this build")
+        startUpdater()
     }
 
     private func logLaunch() {
@@ -514,6 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let actor = sttActor else { return .terminateNow }
         stopTriggerMonitor()
         Task {
+            await updater?.prepareToQuit()
             await actor.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -532,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupApplication() {
         let config = SttConfig.load()
         let actor = SttActor(language: config.language)
-        let settingsViewController = SettingsViewController(sttActor: actor, initialConfig: config)
+        let settingsViewController = SettingsViewController(sttActor: actor, initialConfig: config, updater: updater)
         settingsViewController.onConfigChanged = { [weak self] config in
             self?.handleSttConfigChange(config)
         }
@@ -544,16 +422,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindowController = SettingsWindowController(contentViewController: settingsViewController)
         statusItemController = StatusItemController(
             sttActor: actor,
+            updater: updater,
             openSettings: { [weak self] in
                 self?.openSettings()
             }
         )
+        updater?.onStateChanged = { [weak self, weak settingsViewController] in
+            settingsViewController?.renderUpdates()
+            self?.statusItemController?.refreshUpdateItem()
+        }
+        updater?.waitForDictation = { await actor.waitUntilIdle() }
         startPermissionObserver(actor: actor)
 
         syncTriggerMonitor(with: config)
 
         Task {
             await actor.prepare()
+        }
+    }
+
+    private func startUpdater() {
+        guard let updater else {
+            logger.info("Updates are disabled for this build")
+            return
+        }
+        // An update restarts the app within a second, so the next run has to show that it happened.
+        if updater.start(currentBuild: AppAboutPanel.options()[.version] as? String ?? "") {
+            openSettings()
         }
     }
 
@@ -567,7 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let aboutItem = NSMenuItem(title: "About macSTT", action: #selector(showAboutPanel(_:)), keyEquivalent: "")
         aboutItem.target = self
         appMenu.addItem(aboutItem)
-        if updaterController != nil {
+        if updater != nil {
             let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
             updatesItem.target = self
             appMenu.addItem(updatesItem)
@@ -613,7 +508,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func checkForUpdates(_ sender: Any?) {
-        updaterController?.checkForUpdates(sender)
+        openSettings()
+        updater?.check()
     }
 
     private func syncTriggerMonitor(with config: SttConfig) {
@@ -694,26 +590,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.logger.error("Failed to switch STT language: \(error)")
             }
         }
-    }
-
-    fileprivate func handleSparkleWillShowUpdate(_ update: SUAppcastItem) {
-        sparkleUpdateSessionActive = true
-        syncActivationPolicy()
-        NSApp.activate(ignoringOtherApps: true)
-        logger.info("Presenting Sparkle update \(update.displayVersionString)")
-    }
-
-    fileprivate func handleSparkleDidFinishUpdateSession() {
-        sparkleUpdateSessionActive = false
-        syncActivationPolicy()
-    }
-
-    private func syncActivationPolicy() {
-        let targetPolicy = AppActivationPolicy.target(
-            settingsWindowVisible: settingsWindowController?.isVisible == true,
-            sparkleUpdateSessionActive: sparkleUpdateSessionActive
-        )
-        guard NSApp.activationPolicy() != targetPolicy else { return }
-        NSApp.setActivationPolicy(targetPolicy)
     }
 }

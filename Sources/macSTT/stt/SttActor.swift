@@ -605,6 +605,14 @@ actor SttActor {
         }
     }
 
+    /// Returns once no dictation is in progress and its text has been typed.
+    func waitUntilIdle() async {
+        while isCurrentlyCapturing {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        await finalizationTask?.value
+    }
+
     func shutdown() async {
         loadGeneration += 1
         stopCapturing(reason: .shutdown)

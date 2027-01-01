@@ -16,7 +16,11 @@
 
 [Download the latest macSTT release](https://github.com/itsklimov/macSTT/releases/latest/download/macSTT.dmg)
 
-Released builds install as a standard `.app` bundle and support Sparkle-based updates.
+Released builds install as a standard `.app` bundle and update themselves with Sparkle:
+
+- A new version is downloaded in the background and runs the next time the app starts. If an even newer one comes out first, it takes its place.
+- With Auto-Update turned off in Settings, the app asks at launch before it installs the new version.
+- `Settings` and the menu show the current state and can check for, or restart into, an update at any time.
 
 ## Quick Start
 

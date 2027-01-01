@@ -57,6 +57,8 @@ targets:
         SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
         SUEnableAutomaticChecks: YES
         SUAutomaticallyUpdate: YES
+        SUScheduledCheckInterval: 14400
+        SUScheduledImpatientCheckInterval: 14400
     entitlements:
       path: Support/macSTT.entitlements
       properties:
