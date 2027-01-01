@@ -622,7 +622,6 @@ platform :mac do
 
     notarize(
       package: app_path,
-      bundle_id: APP_BUNDLE_ID,
       asc_provider: ENV["DEVELOPMENT_TEAM"],
       print_log: true
     )
@@ -632,7 +631,6 @@ platform :mac do
     sign_dmg(dmg_path)
     notarize(
       package: dmg_path,
-      bundle_id: DMG_BUNDLE_ID,
       asc_provider: ENV["DEVELOPMENT_TEAM"],
       print_log: true
     )
