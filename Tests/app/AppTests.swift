@@ -3,14 +3,12 @@ import ServiceManagement
 import Testing
 @testable import itsSTT
 
-private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-    let suiteName = "itsSTTAppTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suiteName)!
-    defaults.removePersistentDomain(forName: suiteName)
-    defer {
-        defaults.removePersistentDomain(forName: suiteName)
-    }
-    try body(defaults)
+/// Settings in a temporary folder. macOS never deletes the files of a suite in ~/Library/Preferences.
+func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("itsSTTTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try body(UserDefaults(suiteName: folder.appendingPathComponent("settings").path)!)
 }
 
 @Test @MainActor func appDelegateUsesMenuBarLifecycleDefaults() {
@@ -73,8 +71,8 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     )
 }
 
-@Test func appLaunchBehaviorConsumesReadyAfterPermissionRelaunchFlag() {
-    withIsolatedDefaults { defaults in
+@Test func appLaunchBehaviorConsumesReadyAfterPermissionRelaunchFlag() throws {
+    try withIsolatedDefaults { defaults in
         #expect(AppLaunchBehavior.consumeReadyAfterPermissionRelaunch(defaults: defaults) == false)
 
         AppLaunchBehavior.markReadyAfterPermissionRelaunch(defaults: defaults)
@@ -142,7 +140,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(
         SparkleSupport.isEnabled(
             infoDictionary: [
-                "MacSTTEnableSparkle": "NO",
+                "EnableSparkle": "NO",
                 "SUFeedURL": "https://example.com/appcast.xml",
                 "SUPublicEDKey": "pubkey"
             ]
@@ -154,7 +152,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(
         SparkleSupport.isEnabled(
             infoDictionary: [
-                "MacSTTEnableSparkle": "YES",
+                "EnableSparkle": "YES",
                 "SUPublicEDKey": "pubkey"
             ]
         ) == false
@@ -162,7 +160,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(
         SparkleSupport.isEnabled(
             infoDictionary: [
-                "MacSTTEnableSparkle": "YES",
+                "EnableSparkle": "YES",
                 "SUFeedURL": "https://example.com/appcast.xml"
             ]
         ) == false
@@ -170,7 +168,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(
         SparkleSupport.isEnabled(
             infoDictionary: [
-                "MacSTTEnableSparkle": "YES",
+                "EnableSparkle": "YES",
                 "SUFeedURL": "https://example.com/appcast.xml",
                 "SUPublicEDKey": "pubkey"
             ]
@@ -192,29 +190,25 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(UpdateFeed.newestBuild(in: Data("<html>".utf8), macOS: "27.4.0") == nil)
 }
 
-@Test func appUpdateMarkerConfirmsTheUpdateOnce() {
-    let suiteName = "itsSTTTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suiteName)!
-    defer { defaults.removePersistentDomain(forName: suiteName) }
+@Test func appUpdateMarkerConfirmsTheUpdateOnce() throws {
+    try withIsolatedDefaults { defaults in
+        #expect(AppUpdateMarker.consume(currentBuild: "33", defaults: defaults) == nil)
+        AppUpdateMarker.begin(build: "34", defaults: defaults)
+        #expect(AppUpdateMarker.consume(currentBuild: "34", defaults: defaults) == .updated)
+        #expect(AppUpdateMarker.consume(currentBuild: "34", defaults: defaults) == nil)
 
-    #expect(AppUpdateMarker.consume(currentBuild: "33", defaults: defaults) == nil)
-    AppUpdateMarker.begin(build: "34", defaults: defaults)
-    #expect(AppUpdateMarker.consume(currentBuild: "34", defaults: defaults) == .updated)
-    #expect(AppUpdateMarker.consume(currentBuild: "34", defaults: defaults) == nil)
-
-    AppUpdateMarker.begin(build: "34", defaults: defaults)
-    #expect(AppUpdateMarker.consume(currentBuild: "33", defaults: defaults)?.failure != nil)
+        AppUpdateMarker.begin(build: "34", defaults: defaults)
+        #expect(AppUpdateMarker.consume(currentBuild: "33", defaults: defaults)?.failure != nil)
+    }
 }
 
-@Test func appRunMarkerReportsARunThatNeverEnded() {
-    let suiteName = "itsSTTTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suiteName)!
-    defer { defaults.removePersistentDomain(forName: suiteName) }
-
-    #expect(AppRunMarker.begin(defaults: defaults) == nil)
-    AppRunMarker.end(defaults: defaults)
-    #expect(AppRunMarker.begin(defaults: defaults, now: Date(timeIntervalSince1970: 0)) == nil)
-    #expect(AppRunMarker.begin(defaults: defaults)?.contains("1970-01-01T00:00:00Z") == true)
+@Test func appRunMarkerReportsARunThatNeverEnded() throws {
+    try withIsolatedDefaults { defaults in
+        #expect(AppRunMarker.begin(defaults: defaults) == nil)
+        AppRunMarker.end(defaults: defaults)
+        #expect(AppRunMarker.begin(defaults: defaults, now: Date(timeIntervalSince1970: 0)) == nil)
+        #expect(AppRunMarker.begin(defaults: defaults)?.contains("1970-01-01T00:00:00Z") == true)
+    }
 }
 
 @Test func formerNameMovesTheAppAndItsFoldersOnce() throws {

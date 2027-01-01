@@ -20,7 +20,7 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
-	<key>MacSTTEnableSparkle</key>
+	<key>EnableSparkle</key>
 	<string>$(ENABLE_SPARKLE)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>itsSTT uses the microphone to capture audio for local speech-to-text transcription.</string>

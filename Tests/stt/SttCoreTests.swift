@@ -71,16 +71,6 @@ private actor BatchTranscriptionBox {
     }
 }
 
-private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-    let suiteName = "itsSTTTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suiteName)!
-    defaults.removePersistentDomain(forName: suiteName)
-    defer {
-        defaults.removePersistentDomain(forName: suiteName)
-    }
-    try body(defaults)
-}
-
 @Test func sttActorStartsIdle() async {
     let actor = SttActor()
     let status = await actor.currentStatus
@@ -112,8 +102,8 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     }
 }
 
-@Test func sttConfigDropsCorruptedTriggerPayloadAndRecovers() {
-    withIsolatedDefaults { defaults in
+@Test func sttConfigDropsCorruptedTriggerPayloadAndRecovers() throws {
+    try withIsolatedDefaults { defaults in
         let fallbackTriggers = SttConfig.load(defaults: defaults).triggers
         defaults.set(SttLanguage.multilingual.rawValue, forKey: "stt.language")
         let brokenPayload = Data("broken".utf8)
@@ -127,8 +117,8 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     }
 }
 
-@Test func sttConfigDefaultsToControlOptionS() {
-    withIsolatedDefaults { defaults in
+@Test func sttConfigDefaultsToControlOptionS() throws {
+    try withIsolatedDefaults { defaults in
         #expect(SttConfig.load(defaults: defaults).triggers.map(\.displayName) == ["⌃⌥S"])
     }
 }
@@ -227,8 +217,8 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(level(amplitude: 1) == 1)
 }
 
-@Test func pendingTranscriptStoreRoundTripsAndClears() {
-    withIsolatedDefaults { defaults in
+@Test func pendingTranscriptStoreRoundTripsAndClears() throws {
+    try withIsolatedDefaults { defaults in
         let pendingTranscript = PendingTranscript(
             text: "hello world",
             failureReason: "Accessibility permission is required."

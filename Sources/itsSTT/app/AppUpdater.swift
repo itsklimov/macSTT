@@ -75,7 +75,7 @@ enum UpdateState: Equatable {
 
 enum SparkleSupport {
     static func isEnabled(infoDictionary: [String: Any]) -> Bool {
-        sanitized(infoDictionary["MacSTTEnableSparkle"]) == "YES"
+        sanitized(infoDictionary["EnableSparkle"]) == "YES"
             && sanitized(infoDictionary["SUFeedURL"]) != nil
             && sanitized(infoDictionary["SUPublicEDKey"]) != nil
     }

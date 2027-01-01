@@ -52,7 +52,7 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSPrincipalClass: NSApplication
         NSMicrophoneUsageDescription: itsSTT uses the microphone to capture audio for local speech-to-text transcription.
-        MacSTTEnableSparkle: $(ENABLE_SPARKLE)
+        EnableSparkle: $(ENABLE_SPARKLE)
         SUFeedURL: $(SPARKLE_FEED_URL)
         SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
         SUEnableAutomaticChecks: YES
