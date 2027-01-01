@@ -25,6 +25,7 @@ final class SettingsViewController: NSViewController {
     private var pendingTranscriptTask: Task<Void, Never>?
     private let logger = Logger(label: "com.wixfi.stt.settings")
     private var config: SttConfig
+    private var isOnScreen = false
     private var currentStatus = SttStatus.idle(detail: "Waiting to prepare")
     private var currentPermissions = PermissionSnapshot(
         microphone: .notDetermined,
@@ -195,17 +196,19 @@ final class SettingsViewController: NSViewController {
         super.viewDidLoad()
         startStatusTask()
         startPermissionTask()
+        startPermissionRefreshTask()
         startPendingTranscriptTask()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        isOnScreen = true
         startPermissionRefreshTask()
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
-        permissionRefreshTask?.cancel()
+        isOnScreen = false
     }
 
     deinit {
@@ -336,6 +339,9 @@ final class SettingsViewController: NSViewController {
             while !Task.isCancelled {
                 let permissions = await sttActor.refreshPermissionState()
                 self?.applyPermissions(permissions)
+
+                // Missing permissions are granted in System Settings, often after this window is closed.
+                guard self?.isOnScreen == true || permissions.requiresAttention else { return }
 
                 let interval = permissions.requiresAttention
                     ? Self.activePermissionRefreshInterval

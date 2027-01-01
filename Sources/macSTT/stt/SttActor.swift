@@ -195,7 +195,7 @@ private struct Broadcast<Value: Sendable> {
     }
 }
 
-/// Records the default microphone as 16 kHz mono.
+/// Records one microphone as 16 kHz mono.
 ///
 /// AVAudioEngine is avoided on purpose: its input node runs on a private aggregate of the microphone and
 /// the speakers, which starts slower and crashed CoreAudio's IO thread on stop.
@@ -205,8 +205,8 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
     // Touched only on `queue`.
     private var samples: [Float] = []
 
-    func start() throws {
-        guard let device = AVCaptureDevice.default(for: .audio) else {
+    func start(deviceUID: String) throws {
+        guard let device = AVCaptureDevice(uniqueID: deviceUID) else {
             throw SttError.microphoneUnavailable
         }
 
@@ -252,6 +252,7 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
 
 actor SttActor {
     fileprivate static let sampleRate = 16_000
+    private static let restartAttempts = 6
 
     private struct FinalizedCaptureBatch: Sendable {
         let samples: [Float]
@@ -273,6 +274,8 @@ actor SttActor {
     private var monitorTask: Task<Void, Never>?
     private var notificationTask: Task<Void, Never>?
     private var clamshellCheckTask: Task<Void, Never>?
+    private var loadTask: Task<Void, Error>?
+    private var loadGeneration = 0
     private var aneUpgradeTask: Task<Void, Never>?
     private var finalizationTask: Task<Void, Never>?
 
@@ -503,9 +506,37 @@ actor SttActor {
     /// Unified download + CPU-only load with single progress percentage.
     /// Download phase = 0-90%, CPU load = 90%→Ready. ANE upgrade runs silently after.
     private func downloadAndLoadWithProgress() async throws {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let language = language
+        let superseded = loadTask
+        superseded?.cancel()
+        setPreparingStatus(.checkingModelCache(language: language))
+
+        let task = Task {
+            // Two loads must never write the same model folder.
+            _ = await superseded?.result
+            try await self.downloadAndLoad(language, generation: generation)
+        }
+        loadTask = task
+
+        do {
+            try await task.value
+        } catch {
+            try requireCurrentLoad(generation)
+            throw error
+        }
+    }
+
+    /// The language can change while a load is suspended. A superseded load must not touch models or status.
+    private func requireCurrentLoad(_ generation: Int) throws {
+        guard generation == loadGeneration else { throw CancellationError() }
+    }
+
+    private func downloadAndLoad(_ language: SttLanguage, generation: Int) async throws {
+        try requireCurrentLoad(generation)
         let dir = Self.modelsDirectory(for: language)
         let version = language.modelVersion
-        setPreparingStatus(.checkingModelCache(language: language))
         let needsDownload = !AsrModels.modelsExist(at: dir, version: version)
 
         if needsDownload {
@@ -521,10 +552,10 @@ actor SttActor {
             let pollerTask = Task {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(500))
-                    guard !Task.isCancelled else { break }
+                    guard !Task.isCancelled, generation == self.loadGeneration else { break }
                     let completed = Self.countCompleted(items: trackingItems, in: dir)
                     self.setPreparingStatus(.downloadingModels(
-                        language: self.language,
+                        language: language,
                         completedFiles: completed,
                         totalFiles: trackingItems.count
                     ))
@@ -533,6 +564,7 @@ actor SttActor {
             defer { pollerTask.cancel() }
 
             try await DownloadUtils.downloadRepo(language.repo, to: parentDir)
+            try requireCurrentLoad(generation)
         }
 
         // CPU-only load — fast (~130ms), makes the app usable immediately
@@ -542,14 +574,14 @@ actor SttActor {
             detail: "Loading Core ML bundles",
             percent: 92
         ))
-        try await loadModels(computeUnits: .cpuOnly)
+        try await loadModels(language, computeUnits: .cpuOnly, generation: generation)
         modelBackend = .cpu
         setReadyStatus()
 
         // Reload with Neural Engine in background — better inference performance
         aneUpgradeTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            await self.upgradeModelsToNeuralEngine()
+            await self.upgradeModelsToNeuralEngine(language, generation: generation)
         }
     }
 
@@ -569,7 +601,7 @@ actor SttActor {
         }
     }
 
-    private func loadModels(computeUnits: MLComputeUnits) async throws {
+    private func loadModels(_ language: SttLanguage, computeUnits: MLComputeUnits, generation: Int) async throws {
         let dir = Self.modelsDirectory(for: language)
         let version = language.modelVersion
         let config = MLModelConfiguration()
@@ -579,15 +611,14 @@ actor SttActor {
         let newRecognizer = AsrManager()
         try await newRecognizer.loadModels(loadedModels)
 
-        // The language can change while a load is suspended. A stale load must not replace the newer model.
-        guard version == language.modelVersion else { throw CancellationError() }
+        try requireCurrentLoad(generation)
         recognizer = newRecognizer
         logger.info("ASR models loaded")
     }
 
-    private func upgradeModelsToNeuralEngine() async {
+    private func upgradeModelsToNeuralEngine(_ language: SttLanguage, generation: Int) async {
         do {
-            try await loadModels(computeUnits: .cpuAndNeuralEngine)
+            try await loadModels(language, computeUnits: .cpuAndNeuralEngine, generation: generation)
             modelBackend = .neuralEngine
             logger.info("Upgraded to ANE models")
         } catch is CancellationError {
@@ -612,13 +643,16 @@ actor SttActor {
     }
 
     private func startRecorder() throws {
-        let newRecorder = MicrophoneRecorder()
-        try newRecorder.start()
-        recorder = newRecorder
+        guard let device = AudioDeviceMonitor.getDefaultInputDevice(),
+              let deviceUID = AudioDeviceMonitor.getDeviceUID(device.id) else {
+            throw SttError.microphoneUnavailable
+        }
 
-        let device = AudioDeviceMonitor.getDefaultInputDevice()
-        currentDeviceId = device?.id
-        logger.info("Capturing on device: \"\(device?.name ?? "default input")\"")
+        let newRecorder = MicrophoneRecorder()
+        try newRecorder.start(deviceUID: deviceUID)
+        recorder = newRecorder
+        currentDeviceId = device.id
+        logger.info("Capturing on device: \"\(device.name)\"")
     }
 
     private func stopRecorder() {
@@ -720,23 +754,26 @@ actor SttActor {
 
         logger.info("Restarting capture session...")
         stopRecorder()
-        try? await Task.sleep(for: .milliseconds(100))
-        guard isCurrentlyCapturing, recorder == nil else {
-            logger.info("Restart aborted — capture was stopped during delay")
-            return
+
+        // A microphone that just connected can need a moment before it opens.
+        for attempt in 1...Self.restartAttempts {
+            try? await Task.sleep(for: .milliseconds(attempt == 1 ? 100 : 300))
+            guard isCurrentlyCapturing, recorder == nil else {
+                logger.info("Restart aborted — capture was stopped during delay")
+                return
+            }
+
+            do {
+                try startRecorder()
+                return
+            } catch {
+                logger.error("Failed to restart capture session (attempt \(attempt)): \(error)")
+            }
         }
 
-        do {
-            try startRecorder()
-            if let device = AudioDeviceMonitor.getDefaultInputDevice() {
-                logger.info("Restarted on device: \"\(device.name)\" (transport:\(device.transport), alive:\(device.isAlive))")
-            }
-        } catch {
-            logger.error("Failed to restart capture session: \(error)")
-            feedbackSoundPlayer.play(.captureRejected)
-            stopCapturing(reason: .userStop)
-            _ = refreshPermissionState()
-        }
+        feedbackSoundPlayer.play(.captureRejected)
+        stopCapturing(reason: .userStop)
+        _ = refreshPermissionState()
     }
 
     private func drainCapturedAudioForFinalization(reason: CaptureStopReason) -> FinalizedCaptureBatch? {

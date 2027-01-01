@@ -290,6 +290,10 @@ actor AudioDeviceMonitor {
         getStringProperty(deviceId, selector: kAudioDevicePropertyDeviceNameCFString)
     }
 
+    static func getDeviceUID(_ deviceId: AudioDeviceID) -> String? {
+        getStringProperty(deviceId, selector: kAudioDevicePropertyDeviceUID)
+    }
+
     private static func getTransportType(_ deviceId: AudioDeviceID) -> String {
         var transport: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)

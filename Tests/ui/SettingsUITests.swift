@@ -190,7 +190,6 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
         permissionSnapshot: { permissions.current() }
     )
     let rootView = controller.view
-    controller.viewDidAppear()
 
     permissions.set(PermissionSnapshot(microphone: .granted, accessibility: .granted))
 
@@ -210,17 +209,18 @@ private final class LockedPermissionSnapshot: @unchecked Sendable {
     #expect(!buttonTitles.contains("Allow"))
 }
 
-@Test @MainActor func settingsDoesNotPollPermissionsWhileHidden() async throws {
+@Test @MainActor func settingsStopsPollingGrantedPermissionsWhileHidden() async throws {
     let permissions = LockedPermissionSnapshot(
-        PermissionSnapshot(microphone: .notDetermined, accessibility: .granted)
+        PermissionSnapshot(microphone: .granted, accessibility: .granted)
     )
     let controller = makeSettingsViewController(
         permissionSnapshot: { permissions.current() }
     )
     _ = controller.view
+    try await Task.sleep(for: .milliseconds(300))
     let readsAfterLoad = permissions.readCount
 
-    try await Task.sleep(for: .milliseconds(700))
+    try await Task.sleep(for: .milliseconds(2_200))
 
     #expect(permissions.readCount == readsAfterLoad)
 }
