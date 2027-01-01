@@ -20,7 +20,7 @@ final class TriggerMonitor: @unchecked Sendable {
         var activation: Activation?
     }
 
-    fileprivate let handler: @Sendable () -> Void
+    fileprivate let handler: @Sendable (_ pressedAt: DispatchTime) -> Void
     private let logger = Logger(label: "com.wixfi.stt.trigger-monitor")
     private let stateLock = NSLock()
     private let hasEventListeningAccess: () -> Bool
@@ -29,7 +29,7 @@ final class TriggerMonitor: @unchecked Sendable {
 
     init(
         triggers: [TriggerBinding],
-        handler: @escaping @Sendable () -> Void,
+        handler: @escaping @Sendable (_ pressedAt: DispatchTime) -> Void,
         hasEventListeningAccess: @escaping () -> Bool = { CGPreflightListenEventAccess() },
         createActivation: @escaping (UnsafeMutableRawPointer?) -> Activation? = { userInfo in
             let eventMask: CGEventMask =
@@ -48,13 +48,13 @@ final class TriggerMonitor: @unchecked Sendable {
             }
 
             let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopAddSource(tapRunLoop, source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
 
             return Activation(
                 deactivate: {
                     CGEvent.tapEnable(tap: tap, enable: false)
-                    CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+                    CFRunLoopRemoveSource(tapRunLoop, source, .commonModes)
                 },
                 reEnable: {
                     CGEvent.tapEnable(tap: tap, enable: true)
@@ -115,7 +115,8 @@ final class TriggerMonitor: @unchecked Sendable {
         keyCode: Int? = nil,
         modifiers: UInt = 0,
         buttonNumber: Int? = nil,
-        isAutorepeat: Bool = false
+        isAutorepeat: Bool = false,
+        pressedAt: DispatchTime = .now()
     ) -> EventHandlingResult {
         let snapshot = withState { ($0.isEnabled, $0.triggers) }
         guard snapshot.0 else { return .passThrough }
@@ -128,7 +129,7 @@ final class TriggerMonitor: @unchecked Sendable {
                 if case .keyboard(let triggerKeyCode, let triggerModifiers) = trigger,
                    triggerKeyCode == keyCode,
                    triggerModifiers == modifiers {
-                    handler()
+                    handler(pressedAt)
                     return .consume
                 }
             }
@@ -139,7 +140,7 @@ final class TriggerMonitor: @unchecked Sendable {
 
             for trigger in snapshot.1 {
                 if case .mouseButton(let triggerButton) = trigger, triggerButton == buttonNumber {
-                    handler()
+                    handler(pressedAt)
                     return .consume
                 }
             }
@@ -148,7 +149,17 @@ final class TriggerMonitor: @unchecked Sendable {
         return .passThrough
     }
 
-    fileprivate func reEnableTapIfNeeded() {
+    /// Uses the time macOS stamped on the event, unless that stamp cannot be a recent press.
+    static func pressTime(eventTimestamp: CGEventTimestamp, now: DispatchTime = .now()) -> DispatchTime {
+        let oldestBelievable = now.uptimeNanoseconds - min(now.uptimeNanoseconds, 10_000_000_000)
+        guard (oldestBelievable...now.uptimeNanoseconds).contains(eventTimestamp) else { return now }
+        return DispatchTime(uptimeNanoseconds: eventTimestamp)
+    }
+
+    fileprivate func reEnableTapIfNeeded(reason: CGEventType) {
+        logger.warning(
+            "macOS disabled the trigger tap (\(reason == .tapDisabledByTimeout ? "timeout" : "user input")), enabling it again"
+        )
         withState { $0.activation }?.reEnable()
     }
 
@@ -163,6 +174,25 @@ final class TriggerMonitor: @unchecked Sendable {
     }
 }
 
+/// Every key press on the Mac waits for the tap callback, so the tap has a thread of its own
+/// that the main thread cannot hold up.
+nonisolated(unsafe) private let tapRunLoop: CFRunLoop = {
+    nonisolated(unsafe) var runLoop: CFRunLoop!
+    let started = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        runLoop = CFRunLoopGetCurrent()
+        // A run loop without sources returns at once.
+        RunLoop.current.add(Port(), forMode: .common)
+        started.signal()
+        CFRunLoopRun()
+    }
+    thread.name = "com.wixfi.stt.trigger"
+    thread.qualityOfService = .userInteractive
+    thread.start()
+    started.wait()
+    return runLoop
+}()
+
 private func triggerEventCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
@@ -173,7 +203,7 @@ private func triggerEventCallback(
     let monitor = Unmanaged<TriggerMonitor>.fromOpaque(userInfo).takeUnretainedValue()
 
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        monitor.reEnableTapIfNeeded()
+        monitor.reEnableTapIfNeeded(reason: type)
         return Unmanaged.passUnretained(event)
     }
 
@@ -183,7 +213,8 @@ private func triggerEventCallback(
         keyCode: type == .keyDown ? Int(event.getIntegerValueField(.keyboardEventKeycode)) : nil,
         modifiers: UInt(event.flags.rawValue) & TriggerBinding.modifierMask,
         buttonNumber: type == .otherMouseDown ? Int(event.getIntegerValueField(.mouseEventButtonNumber)) : nil,
-        isAutorepeat: type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        isAutorepeat: type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+        pressedAt: TriggerMonitor.pressTime(eventTimestamp: event.timestamp)
     )
     switch result {
     case .passThrough:

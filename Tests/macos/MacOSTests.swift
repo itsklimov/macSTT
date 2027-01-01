@@ -56,7 +56,7 @@ private final class AccessStateBox: @unchecked Sendable {
 
 @Test func triggerMonitorConsumesKeyboardTriggerAndFiresHandler() {
     let triggerCount = TriggerCountBox()
-    let monitor = TriggerMonitor(triggers: [.keyboard(keyCode: 126, modifiers: 0xC0000)]) {
+    let monitor = TriggerMonitor(triggers: [.keyboard(keyCode: 126, modifiers: 0xC0000)]) { _ in
         triggerCount.value += 1
     }
 
@@ -73,7 +73,7 @@ private final class AccessStateBox: @unchecked Sendable {
 
 @Test func triggerMonitorConsumesMouseTriggerAndFiresHandler() {
     let triggerCount = TriggerCountBox()
-    let monitor = TriggerMonitor(triggers: [.mouseButton(3)]) {
+    let monitor = TriggerMonitor(triggers: [.mouseButton(3)]) { _ in
         triggerCount.value += 1
     }
 
@@ -86,9 +86,17 @@ private final class AccessStateBox: @unchecked Sendable {
     #expect(triggerCount.value == 1)
 }
 
+@Test func triggerPressTimeUsesTheEventStampOnlyWhenItIsRecent() {
+    let now = DispatchTime(uptimeNanoseconds: 100_000_000_000)
+
+    #expect(TriggerMonitor.pressTime(eventTimestamp: 99_500_000_000, now: now).seconds(since: now) == -0.5)
+    #expect(TriggerMonitor.pressTime(eventTimestamp: 0, now: now) == now)
+    #expect(TriggerMonitor.pressTime(eventTimestamp: 100_000_000_001, now: now) == now)
+}
+
 @Test func triggerMonitorPassesThroughWhenDisabled() {
     let triggerCount = TriggerCountBox()
-    let monitor = TriggerMonitor(triggers: [.keyboard(keyCode: 126, modifiers: 0xC0000)]) {
+    let monitor = TriggerMonitor(triggers: [.keyboard(keyCode: 126, modifiers: 0xC0000)]) { _ in
         triggerCount.value += 1
     }
     monitor.setEnabled(false)
@@ -109,7 +117,7 @@ private final class AccessStateBox: @unchecked Sendable {
     let activationCount = TriggerCountBox()
     let monitor = TriggerMonitor(
         triggers: [.keyboard(keyCode: 126, modifiers: 0xC0000)],
-        handler: {},
+        handler: { _ in },
         hasEventListeningAccess: { accessState.isGranted },
         createActivation: { _ in
             activationCount.value += 1
@@ -167,6 +175,34 @@ private final class AccessStateBox: @unchecked Sendable {
     #expect(SyntheticTyping.insertionVirtualKey == 0x31)
     #expect(SyntheticTyping.insertionTapLocation == .cgAnnotatedSessionEventTap)
     #expect(SyntheticTyping.insertionSetsUnicodeOnKeyUp == false)
+}
+
+@Test func logFileAppendsByMonthAndKeepsSixMonths() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("macSTTTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func date(_ year: Int, _ month: Int) -> Date {
+        Calendar(identifier: .gregorian).date(from: DateComponents(year: year, month: month, day: 31 - 3))!
+    }
+    func names() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    }
+
+    let file = LogFile(directory: directory)
+    file.write("first", date: date(2026, 7))
+    file.write("second", date: date(2026, 8))
+    file.write("third", date: date(2026, 12))
+    file.flush()
+    try Data().write(to: directory.appendingPathComponent("macSTT-notes.txt"))
+    #expect(try names() == ["macSTT-2026-07.log", "macSTT-2026-08.log", "macSTT-2026-12.log", "macSTT-notes.txt"])
+
+    let reopened = LogFile(directory: directory)
+    reopened.write("fourth", date: date(2026, 12))
+    reopened.write("fifth", date: date(2027, 1))
+    reopened.flush()
+    #expect(try names() == ["macSTT-2026-08.log", "macSTT-2026-12.log", "macSTT-2027-01.log", "macSTT-notes.txt"])
+
+    let december = try String(contentsOf: directory.appendingPathComponent("macSTT-2026-12.log"), encoding: .utf8)
+    #expect(december.split(separator: "\n").map { $0.split(separator: " ").last } == ["third", "fourth"])
 }
 
 @Test func osLogHandlerStoresMetadataAndLogs() {

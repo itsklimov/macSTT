@@ -18,16 +18,14 @@ settings:
 packages:
   swift-log:
     url: https://github.com/apple/swift-log.git
-    from: "1.11.0"
+    from: "1.18.0"
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    from: "0.13.5"
-  KeyboardShortcuts:
-    url: https://github.com/sindresorhus/KeyboardShortcuts.git
-    from: "2.4.0"
+    from: "0.18.8"
+    traits: []
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle.git
-    from: "2.9.1"
+    from: "2.11.2"
 
 targets:
   macSTT:
@@ -40,8 +38,6 @@ targets:
         product: Logging
       - package: FluidAudio
         product: FluidAudio
-      - package: KeyboardShortcuts
-        product: KeyboardShortcuts
       - package: Sparkle
         product: Sparkle
     info:

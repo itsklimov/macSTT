@@ -14,7 +14,7 @@ enum SttModelBackend: Sendable, Equatable {
 
 enum SttPreparationPhase: Sendable, Equatable {
     case checkingModelCache(language: SttLanguage)
-    case downloadingModels(language: SttLanguage, completedFiles: Int, totalFiles: Int)
+    case downloadingModels(language: SttLanguage, percent: Int)
     case loadingModels(language: SttLanguage, backend: SttModelBackend, detail: String, percent: Int)
 }
 
@@ -80,11 +80,10 @@ enum SttStatus: Sendable, Equatable {
                     isProgressIndeterminate: true,
                     isError: false
                 )
-            case .downloadingModels(let language, let completedFiles, let totalFiles):
-                let percent = totalFiles == 0 ? 0 : Int((Double(completedFiles) / Double(totalFiles)) * 90.0)
+            case .downloadingModels(let language, let percent):
                 return SttStatusPresentation(
                     title: "Downloading Models",
-                    detail: "\(language.displayName) model • \(completedFiles)/\(totalFiles) files",
+                    detail: "\(language.displayName) model",
                     progressPercent: percent,
                     showsProgress: true,
                     isProgressIndeterminate: false,

@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Accelerate
 import CoreAudio
 @preconcurrency import CoreML
 @preconcurrency import FluidAudio
@@ -16,7 +17,7 @@ extension SttLanguage {
     var repo: Repo {
         switch self {
         case .english: .parakeetV2
-        case .multilingual: .parakeet
+        case .multilingual: .parakeetV3
         }
     }
 }
@@ -104,17 +105,23 @@ struct SttEnvironment: Sendable {
 
 enum CaptureStopReason: Sendable {
     case userStop
+    case microphoneLost
+    case permissionLost
     case shutdown
     case languageSwitch
 
     var finalizesTranscript: Bool {
-        self == .userStop
+        self == .userStop || self == .microphoneLost
     }
 
     var description: String {
         switch self {
         case .userStop:
             "user stop"
+        case .microphoneLost:
+            "microphone lost"
+        case .permissionLost:
+            "permission lost"
         case .shutdown:
             "shutdown"
         case .languageSwitch:
@@ -132,19 +139,26 @@ private enum FeedbackSound: String, CaseIterable {
     }
 }
 
-private final class FeedbackSoundPlayer {
+/// Starting a sound can block for tens of milliseconds, so it never runs on the capture queue.
+private final class FeedbackSoundPlayer: @unchecked Sendable {
     private let logger = Logger(label: "com.wixfi.stt.sound-feedback")
+    private let queue = DispatchQueue(label: "com.wixfi.stt.sound", qos: .userInteractive)
+    // Touched only on `queue`.
     private var players: [FeedbackSound: AVAudioPlayer] = [:]
 
     func prepare() {
-        FeedbackSound.allCases.forEach { _ = player(for: $0) }
+        queue.async { FeedbackSound.allCases.forEach { _ = self.player(for: $0) } }
     }
 
     func play(_ sound: FeedbackSound) {
-        guard let player = player(for: sound) else { return }
-        player.stop()
-        player.currentTime = 0
-        player.play()
+        queue.async {
+            guard let player = self.player(for: sound) else { return }
+            player.stop()
+            player.currentTime = 0
+            if !player.play() {
+                self.logger.error("\(sound.rawValue) feedback sound did not play")
+            }
+        }
     }
 
     private func player(for sound: FeedbackSound) -> AVAudioPlayer? {
@@ -195,26 +209,89 @@ private struct Broadcast<Value: Sendable> {
     }
 }
 
-/// Records one microphone as 16 kHz mono.
+/// 16 kHz mono audio that knows when it was heard, so a recording can end at the key press
+/// even when the press is handled later.
+struct HeardAudio: Sendable {
+    static let sampleRate = 16_000
+
+    private(set) var samples: [Float] = []
+    private(set) var start: DispatchTime?
+    private(set) var end: DispatchTime?
+
+    mutating func append(_ newSamples: UnsafeBufferPointer<Float>, heardAt time: DispatchTime) {
+        samples.append(contentsOf: newSamples)
+        start = start ?? time
+        end = time + Double(newSamples.count) / Double(Self.sampleRate)
+    }
+
+    /// RMS of the loudest 50 ms, in dB relative to full scale.
+    static func loudness(of samples: [Float]) -> Double {
+        let window = sampleRate / 20
+        let loudest = stride(from: 0, to: samples.count, by: window)
+            .map { vDSP.rootMeanSquare(samples[$0..<min($0 + window, samples.count)]) }
+            .max() ?? 0
+        return 20 * log10(Double(max(loudest, 1e-6)))
+    }
+
+    /// The recognizer invents words such as "Yeah" for a few seconds of room noise, which an accidental
+    /// double press records. Longer or louder audio always reaches it.
+    static func isOnlyRoomNoise(_ samples: [Float]) -> Bool {
+        samples.count < 4 * sampleRate && loudness(of: samples) < -45
+    }
+
+    /// Drops everything heard after `cutoff` and returns how many seconds that was.
+    mutating func trim(after cutoff: DispatchTime) -> Double {
+        guard let end, end > cutoff else { return 0 }
+        let excess = min(samples.count, Int((end.seconds(since: cutoff) * Double(Self.sampleRate)).rounded()))
+        samples.removeLast(excess)
+        self.end = cutoff
+        return Double(excess) / Double(Self.sampleRate)
+    }
+}
+
+extension DispatchTime {
+    func seconds(since earlier: DispatchTime) -> Double {
+        (Double(uptimeNanoseconds) - Double(earlier.uptimeNanoseconds)) / 1e9
+    }
+
+    func milliseconds(since earlier: DispatchTime) -> Int {
+        Int((seconds(since: earlier) * 1000).rounded())
+    }
+}
+
+/// Records one microphone. Opening a session takes longer than starting it, so a recorder is made ahead of
+/// time and reused. A stopped session does not use the microphone.
 ///
 /// AVAudioEngine is avoided on purpose: its input node runs on a private aggregate of the microphone and
 /// the speakers, which starts slower and crashed CoreAudio's IO thread on stop.
 private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    private let session = AVCaptureSession()
-    private let queue = DispatchQueue(label: "com.wixfi.stt.microphone", qos: .userInitiated)
-    // Touched only on `queue`.
-    private var samples: [Float] = []
+    private static let tailTimeout: TimeInterval = 0.5
 
-    func start(deviceUID: String) throws {
-        guard let device = AVCaptureDevice(uniqueID: deviceUID) else {
+    let device: AudioDeviceMonitor.DeviceInfo
+    // Touched only by the actor that owns the recorder.
+    private(set) var isRecording = false
+
+    private let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "com.wixfi.stt.microphone", qos: .userInteractive)
+    private let arrival = NSCondition()
+    // Guarded by `arrival`.
+    private var heard = HeardAudio()
+    private var startedAt = DispatchTime.now()
+
+    init(device: AudioDeviceMonitor.DeviceInfo) throws {
+        self.device = device
+        super.init()
+
+        guard let deviceUID = AudioDeviceMonitor.getDeviceUID(device.id),
+              let captureDevice = AVCaptureDevice(uniqueID: deviceUID) else {
             throw SttError.microphoneUnavailable
         }
 
-        let input = try AVCaptureDeviceInput(device: device)
+        let input = try AVCaptureDeviceInput(device: captureDevice)
         let output = AVCaptureAudioDataOutput()
         output.audioSettings = [
             AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: SttActor.sampleRate,
+            AVSampleRateKey: HeardAudio.sampleRate,
             AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true,
@@ -227,16 +304,37 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
         }
         session.addInput(input)
         session.addOutput(output)
-        session.startRunning()
+    }
 
+    func start() throws {
+        arrival.withLock {
+            heard = HeardAudio()
+            startedAt = .now()
+        }
+        session.startRunning()
         guard session.isRunning else {
             throw SttError.microphoneUnavailable
         }
+        isRecording = true
     }
 
-    func stop() -> [Float] {
+    /// Audio arrives a buffer after it was heard, so this first waits for everything up to `cutoff`.
+    func stop(at cutoff: DispatchTime?) -> HeardAudio {
+        if let cutoff {
+            let deadline = Date(timeIntervalSinceNow: Self.tailTimeout)
+            arrival.withLock {
+                while heard.end.map({ $0 < cutoff }) ?? true, arrival.wait(until: deadline) {}
+            }
+        }
         session.stopRunning()
-        return queue.sync { samples }
+        isRecording = false
+        queue.sync {}
+        return arrival.withLock { heard }
+    }
+
+    /// Seconds since the microphone last delivered anything.
+    var silentFor: Double {
+        arrival.withLock { DispatchTime.now().seconds(since: heard.end ?? startedAt) }
     }
 
     func captureOutput(
@@ -244,22 +342,39 @@ private final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSample
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
+        let hostClock = CMClockGetHostTimeClock()
+        let heardAt = CMSyncConvertTime(
+            sampleBuffer.presentationTimeStamp,
+            from: session.synchronizationClock ?? hostClock,
+            to: hostClock
+        )
+        guard heardAt.isNumeric else { return }
+        let time = DispatchTime(uptimeNanoseconds: UInt64(max(0, heardAt.seconds) * 1e9))
+
         try? sampleBuffer.dataBuffer?.withContiguousStorage { bytes in
-            samples.append(contentsOf: bytes.bindMemory(to: Float.self))
+            arrival.withLock {
+                heard.append(bytes.bindMemory(to: Float.self), heardAt: time)
+                arrival.broadcast()
+            }
         }
     }
 }
 
+/// Runs on its own high-priority queue, so a busy Mac or a busy main thread cannot delay a capture.
 actor SttActor {
-    fileprivate static let sampleRate = 16_000
     private static let restartAttempts = 6
+    private static let silentMicrophoneLimit = 4.0
 
     private struct FinalizedCaptureBatch: Sendable {
         let samples: [Float]
         // Holds the recognizer it was recorded for, so a model swap cannot change it mid-transcription.
         let recognizer: AsrManager?
         let backend: SttModelBackend
+        let stoppedAt: DispatchTime
     }
+
+    private nonisolated let queue = DispatchSerialQueue(label: "com.wixfi.stt.capture", qos: .userInteractive)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let logger = Logger(label: "com.wixfi.stt.stt")
     private let monitor: AudioDeviceMonitor
@@ -269,11 +384,10 @@ actor SttActor {
     private var recorder: MicrophoneRecorder?
     private var recognizer: AsrManager?
     private var language: SttLanguage
-    private var currentDeviceId: AudioDeviceID?
 
     private var monitorTask: Task<Void, Never>?
     private var notificationTask: Task<Void, Never>?
-    private var clamshellCheckTask: Task<Void, Never>?
+    private var captureWatchTask: Task<Void, Never>?
     private var loadTask: Task<Void, Error>?
     private var loadGeneration = 0
     private var aneUpgradeTask: Task<Void, Never>?
@@ -290,6 +404,7 @@ actor SttActor {
     private var isRestarting = false
     private var modelBackend: SttModelBackend = .cpu
     private var capturedSamples: [Float] = []
+    private var captureStartedAt = DispatchTime.now()
 
     static func modelsDirectory(for language: SttLanguage) -> URL {
         let appSupport = FileManager.default.urls(
@@ -334,7 +449,11 @@ actor SttActor {
             return snapshot
         }
 
+        logger.info(
+            "Permissions changed: mic=\(snapshot.microphone.rawValue) ax=\(snapshot.accessibility.rawValue)"
+        )
         permissions.send(snapshot)
+        prepareRecorder()
         return snapshot
     }
 
@@ -365,81 +484,54 @@ actor SttActor {
         _ = refreshPermissionState()
         feedbackSoundPlayer.prepare()
 
+        prepareRecorder()
+
+        monitorTask = Task { [weak self] in
+            guard let self else { return }
+            for await deviceId in self.monitor.deviceChanges {
+                await self.handleDeviceChange(deviceId)
+            }
+        }
+        notificationTask = Task { [weak self] in
+            let errors = NotificationCenter.default
+                .notifications(named: AVCaptureSession.runtimeErrorNotification)
+                .map { "\($0.userInfo?[AVCaptureSessionErrorKey] ?? "unknown")" }
+            for await error in errors {
+                guard let self else { return }
+                await self.handleCaptureRuntimeError(error)
+            }
+        }
         do {
             try await monitor.startMonitoring()
+        } catch {
+            logger.error("Microphone changes will not be noticed: \(error)")
+        }
 
-            monitorTask = Task { [weak self] in
-                guard let self else { return }
-                for await deviceId in self.monitor.deviceChanges {
-                    await self.handleDeviceChange(deviceId)
-                }
-            }
-
-            notificationTask = Task { [weak self] in
-                for await _ in NotificationCenter.default.notifications(
-                    named: AVCaptureSession.runtimeErrorNotification
-                ) {
-                    guard let self else { return }
-                    await self.handleCaptureRuntimeError()
-                }
-            }
-
+        do {
             try await downloadAndLoadWithProgress()
-            logger.info("STT prepared")
         } catch is CancellationError {
             // A language switch replaced this load and now owns the status.
         } catch {
-            setStatus(.error(error.localizedDescription))
-            logger.error("Failed to prepare STT: \(error)")
+            handleLoadFailure(error)
         }
     }
 
-    func beginCapture() async -> CaptureAttemptResult {
-        let permissionSnapshot = refreshPermissionState()
-        guard permissionSnapshot.allGranted else {
-            logger.info(
-                "Permissions missing, capture blocked: mic=\(permissionSnapshot.microphone.rawValue) ax=\(permissionSnapshot.accessibility.rawValue)"
-            )
-            feedbackSoundPlayer.play(.captureRejected)
-            return .blockedByPermissions
-        }
-
-        guard currentStatus.canStartCapture else {
-            logger.info("Models not ready (\(currentStatus)), trigger ignored")
-            feedbackSoundPlayer.play(.captureRejected)
-            return .ignored
-        }
-        guard !isCurrentlyCapturing else { return .ignored }
-
-        capturedSamples.removeAll(keepingCapacity: true)
-        switchAwayFromBuiltInIfClamshell()
-
-        do {
-            try startRecorder()
-            isCurrentlyCapturing = true
-            startClamshellCheck()
-            feedbackSoundPlayer.play(.captureStarted)
-            logger.info("Capture started")
-            return .started
-        } catch {
-            logger.error("Failed to start capture: \(error)")
-            feedbackSoundPlayer.play(.captureRejected)
-            return refreshPermissionState().allGranted ? .ignored : .blockedByPermissions
+    /// Takes the time of the press from the trigger thread, so nothing that happens later can move the
+    /// boundaries of the recording.
+    nonisolated func handleTrigger(pressedAt: DispatchTime, onBlocked: @escaping @Sendable () -> Void) {
+        queue.async {
+            let result = self.assumeIsolated { $0.toggleCapture(pressedAt: pressedAt) }
+            if result == .blockedByPermissions { onBlocked() }
         }
     }
 
-    func endCapture() async {
-        stopCapturing(reason: .userStop)
-        logger.info("Capture stop acknowledged")
-    }
-
-    func toggleCaptureFromTrigger() async -> CaptureToggleResult {
+    func toggleCapture(pressedAt: DispatchTime = .now()) -> CaptureToggleResult {
         if isCurrentlyCapturing {
-            await endCapture()
+            stopCapturing(reason: .userStop, at: pressedAt)
             return .stopped
         }
 
-        switch await beginCapture() {
+        switch beginCapture(pressedAt: pressedAt) {
         case .started:
             return .started
         case .blockedByPermissions:
@@ -449,7 +541,69 @@ actor SttActor {
         }
     }
 
+    func beginCapture(pressedAt: DispatchTime = .now()) -> CaptureAttemptResult {
+        let handledAt = DispatchTime.now()
+        // Asking macOS for permissions can be slow, so a start trusts the last answer and checks it afterwards.
+        guard permissions.value.allGranted || refreshPermissionState().allGranted else {
+            logger.warning(
+                "Capture blocked, permissions missing: mic=\(currentPermissions.microphone.rawValue) ax=\(currentPermissions.accessibility.rawValue)"
+            )
+            feedbackSoundPlayer.play(.captureRejected)
+            return .blockedByPermissions
+        }
+
+        guard currentStatus.canStartCapture else {
+            logger.warning("Capture ignored, models not ready: \(currentStatus)")
+            feedbackSoundPlayer.play(.captureRejected)
+            return .ignored
+        }
+        guard !isCurrentlyCapturing else { return .ignored }
+
+        feedbackSoundPlayer.play(.captureStarted)
+        capturedSamples.removeAll(keepingCapacity: true)
+        switchAwayFromBuiltInIfClamshell()
+
+        do {
+            try startRecorder()
+        } catch {
+            logger.error("Failed to start capture: \(error)")
+            feedbackSoundPlayer.play(.captureRejected)
+            return refreshPermissionState().allGranted ? .ignored : .blockedByPermissions
+        }
+
+        isCurrentlyCapturing = true
+        captureStartedAt = pressedAt
+        startCaptureWatch()
+        logger.info(
+            "Capture started: handled \(handledAt.milliseconds(since: pressedAt)) ms after press, microphone open at \(DispatchTime.now().milliseconds(since: pressedAt)) ms, load \(Self.systemLoad())"
+        )
+
+        guard refreshPermissionState().allGranted else {
+            stopCapturing(reason: .permissionLost)
+            feedbackSoundPlayer.play(.captureRejected)
+            return .blockedByPermissions
+        }
+        return .started
+    }
+
+    private static func systemLoad() -> String {
+        var load = 0.0
+        getloadavg(&load, 1)
+        return String(format: "%.1f", load)
+    }
+
+    /// Sleep can leave an open session stale, so the next capture gets a new one.
+    func handleWake() async {
+        if isCurrentlyCapturing {
+            await restartCaptureSession()
+        } else {
+            recorder = nil
+            prepareRecorder()
+        }
+    }
+
     func shutdown() async {
+        loadGeneration += 1
         stopCapturing(reason: .shutdown)
         await finalizationTask?.value
 
@@ -457,12 +611,11 @@ actor SttActor {
         aneUpgradeTask = nil
         monitorTask?.cancel()
         notificationTask?.cancel()
-        clamshellCheckTask?.cancel()
         monitorTask = nil
         notificationTask = nil
-        clamshellCheckTask = nil
 
         recognizer = nil
+        recorder = nil
         await monitor.stopMonitoring()
 
         status.finish()
@@ -490,18 +643,40 @@ actor SttActor {
             // A newer switch replaced this load and now owns the status.
             return
         } catch {
-            setStatus(.error(error.localizedDescription))
+            handleLoadFailure(error)
             throw error
         }
 
         if wasCapturing {
-            _ = await beginCapture()
+            _ = beginCapture()
         }
-
-        logger.info("Switched to \(newLanguage.rawValue) model")
     }
 
     // MARK: - Model management
+
+    /// A load usually fails because the Mac is offline, so it repeats until it succeeds or another load replaces it.
+    private func handleLoadFailure(_ error: Error, attempt: Int = 1) {
+        let delay = min(15 * attempt, 60)
+        logger.error("Model load failed (attempt \(attempt)), next attempt in \(delay) s: \(error)")
+        setStatus(.error(error.localizedDescription))
+
+        let generation = loadGeneration
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            await self?.retryLoad(generation: generation, attempt: attempt + 1)
+        }
+    }
+
+    private func retryLoad(generation: Int, attempt: Int) async {
+        guard generation == loadGeneration else { return }
+        do {
+            try await downloadAndLoadWithProgress()
+        } catch is CancellationError {
+            // Another load owns the status now.
+        } catch {
+            handleLoadFailure(error, attempt: attempt)
+        }
+    }
 
     /// Unified download + CPU-only load with single progress percentage.
     /// Download phase = 0-90%, CPU load = 90%→Ready. ANE upgrade runs silently after.
@@ -537,34 +712,23 @@ actor SttActor {
         try requireCurrentLoad(generation)
         let dir = Self.modelsDirectory(for: language)
         let version = language.modelVersion
-        let needsDownload = !AsrModels.modelsExist(at: dir, version: version)
 
-        if needsDownload {
-            let trackingItems = Self.downloadTrackingItems
-            let parentDir = dir.deletingLastPathComponent()
+        if !AsrModels.modelsExist(at: dir, version: version) {
+            let startedAt = DispatchTime.now()
+            logger.info("Downloading the \(language.rawValue) model")
+            setPreparingStatus(.downloadingModels(language: language, percent: 0))
 
-            setPreparingStatus(.downloadingModels(
-                language: language,
-                completedFiles: 0,
-                totalFiles: trackingItems.count
-            ))
-
-            let pollerTask = Task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(500))
-                    guard !Task.isCancelled, generation == self.loadGeneration else { break }
-                    let completed = Self.countCompleted(items: trackingItems, in: dir)
-                    self.setPreparingStatus(.downloadingModels(
-                        language: language,
-                        completedFiles: completed,
-                        totalFiles: trackingItems.count
-                    ))
-                }
+            // The library counts the download as the first half of its progress.
+            try await ModelHub.download(
+                language.repo,
+                to: dir.deletingLastPathComponent(),
+                variant: version == .v3 ? ParakeetEncoderPrecision.int8.rawValue : nil
+            ) { [weak self] progress in
+                let percent = Int(min(progress.fractionCompleted * 2, 1) * 90)
+                self?.reportDownloadProgress(percent, of: language, generation: generation)
             }
-            defer { pollerTask.cancel() }
-
-            try await DownloadUtils.downloadRepo(language.repo, to: parentDir)
             try requireCurrentLoad(generation)
+            logger.info("Downloaded the \(language.rawValue) model in \(Self.formatted(startedAt)) s")
         }
 
         // CPU-only load — fast (~130ms), makes the app usable immediately
@@ -575,7 +739,6 @@ actor SttActor {
             percent: 92
         ))
         try await loadModels(language, computeUnits: .cpuOnly, generation: generation)
-        modelBackend = .cpu
         setReadyStatus()
 
         // Reload with Neural Engine in background — better inference performance
@@ -585,20 +748,19 @@ actor SttActor {
         }
     }
 
-    private static let downloadTrackingItems = [
-        "Preprocessor.mlmodelc/coremldata.bin",
-        "Encoder.mlmodelc/coremldata.bin",
-        "Decoder.mlmodelc/coremldata.bin",
-        "JointDecision.mlmodelc/coremldata.bin",
-        "parakeet_vocab.json",
-    ]
-
-    private static func countCompleted(items: [String], in directory: URL) -> Int {
-        let fm = FileManager.default
-        return items.reduce(0) { count, item in
-            let path = directory.appendingPathComponent(item)
-            return count + (fm.fileExists(atPath: path.path) ? 1 : 0)
+    private nonisolated func reportDownloadProgress(_ percent: Int, of language: SttLanguage, generation: Int) {
+        queue.async {
+            self.assumeIsolated { actor in
+                guard generation == actor.loadGeneration,
+                      case .preparing(.downloadingModels(_, let shown)) = actor.currentStatus,
+                      percent > shown else { return }
+                actor.setPreparingStatus(.downloadingModels(language: language, percent: percent))
+            }
         }
+    }
+
+    private static func formatted(_ startedAt: DispatchTime) -> String {
+        String(format: "%.1f", DispatchTime.now().seconds(since: startedAt))
     }
 
     private func loadModels(_ language: SttLanguage, computeUnits: MLComputeUnits, generation: Int) async throws {
@@ -606,21 +768,21 @@ actor SttActor {
         let version = language.modelVersion
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits
-        logger.info("Loading ASR models (version: \(version), computeUnits: \(computeUnits))...")
+        let startedAt = DispatchTime.now()
         let loadedModels = try await AsrModels.load(from: dir, configuration: config, version: version)
-        let newRecognizer = AsrManager()
-        try await newRecognizer.loadModels(loadedModels)
+        let newRecognizer = AsrManager(models: loadedModels)
 
         try requireCurrentLoad(generation)
         recognizer = newRecognizer
-        logger.info("ASR models loaded")
+        modelBackend = computeUnits == .cpuOnly ? .cpu : .neuralEngine
+        logger.info(
+            "Loaded the \(language.rawValue) model on \(modelBackend.displayName) in \(Self.formatted(startedAt)) s"
+        )
     }
 
     private func upgradeModelsToNeuralEngine(_ language: SttLanguage, generation: Int) async {
         do {
             try await loadModels(language, computeUnits: .cpuAndNeuralEngine, generation: generation)
-            modelBackend = .neuralEngine
-            logger.info("Upgraded to ANE models")
         } catch is CancellationError {
             // The language changed, so its own load schedules the next upgrade.
         } catch {
@@ -630,42 +792,72 @@ actor SttActor {
 
     // MARK: - Capture session
 
-    private func stopCapturing(reason: CaptureStopReason) {
+    private func stopCapturing(reason: CaptureStopReason, at pressedAt: DispatchTime? = nil) {
         guard isCurrentlyCapturing else { return }
+        let handledAt = DispatchTime.now()
+        let stoppedAt = pressedAt ?? handledAt
         isCurrentlyCapturing = false
-        clamshellCheckTask?.cancel()
-        clamshellCheckTask = nil
+        captureWatchTask?.cancel()
+        captureWatchTask = nil
 
-        stopRecorder()
-        if let batch = drainCapturedAudioForFinalization(reason: reason) {
+        stopRecorder(at: stoppedAt)
+        logger.info(
+            "Capture stopped (\(reason.description)): handled \(handledAt.milliseconds(since: stoppedAt)) ms after press, closed at \(DispatchTime.now().milliseconds(since: stoppedAt)) ms"
+        )
+        if let batch = drainCapturedAudioForFinalization(reason: reason, stoppedAt: stoppedAt) {
             startFinalization(batch)
         }
     }
 
-    private func startRecorder() throws {
-        guard let device = AudioDeviceMonitor.getDefaultInputDevice(),
-              let deviceUID = AudioDeviceMonitor.getDeviceUID(device.id) else {
-            throw SttError.microphoneUnavailable
+    /// Opens the default microphone without using it, so the next capture starts right away.
+    private func prepareRecorder() {
+        guard !isCurrentlyCapturing, currentPermissions.microphone == .granted else { return }
+        do {
+            _ = try currentRecorder()
+        } catch {
+            logger.warning("No microphone ready for the next capture: \(error)")
         }
-
-        let newRecorder = MicrophoneRecorder()
-        try newRecorder.start(deviceUID: deviceUID)
-        recorder = newRecorder
-        currentDeviceId = device.id
-        logger.info("Capturing on device: \"\(device.name)\"")
     }
 
-    private func stopRecorder() {
-        capturedSamples += recorder?.stop() ?? []
+    private func currentRecorder() throws -> MicrophoneRecorder {
+        guard let device = AudioDeviceMonitor.getDefaultInputDevice() else {
+            recorder = nil
+            throw SttError.microphoneUnavailable
+        }
+        if let recorder, recorder.device.id == device.id {
+            return recorder
+        }
+
         recorder = nil
-        currentDeviceId = nil
+        let newRecorder = try MicrophoneRecorder(device: device)
+        recorder = newRecorder
+        logger.info("Microphone ready: \"\(device.name)\" (\(device.transport))")
+        return newRecorder
+    }
+
+    private func startRecorder() throws {
+        do {
+            try currentRecorder().start()
+        } catch {
+            logger.warning("Microphone did not start, opening it again: \(error)")
+            recorder = nil
+            try currentRecorder().start()
+        }
+    }
+
+    private func stopRecorder(at cutoff: DispatchTime? = nil) {
+        guard let recorder, recorder.isRecording else { return }
+        var heard = recorder.stop(at: cutoff)
+        let trimmed = cutoff.map { heard.trim(after: $0) } ?? 0
+        let firstAudio = heard.start.map { "\($0.milliseconds(since: captureStartedAt)) ms after press" } ?? "never"
+        logger.info(
+            "Recorded \(String(format: "%.2f", Double(heard.samples.count) / Double(HeardAudio.sampleRate))) s from \"\(recorder.device.name)\": first audio \(firstAudio), trimmed \(Int(trimmed * 1000)) ms"
+        )
+        capturedSamples += heard.samples
     }
 
     func commitTranscription(_ finalText: String) async {
-        guard !finalText.isEmpty else {
-            logger.info("No text recognized in this session")
-            return
-        }
+        guard !finalText.isEmpty else { return }
 
         do {
             try environment.typeTextAtCursor(finalText)
@@ -692,33 +884,26 @@ actor SttActor {
     // MARK: - Device change handling
 
     private func handleDeviceChange(_ deviceId: AudioDeviceID) async {
-        guard currentStatus.hasLoadedModels else {
-            logger.info("Device change ignored — not ready (id: \(deviceId))")
-            return
-        }
-        guard deviceId != currentDeviceId else {
-            logger.info("Device change deduplicated — same device (id: \(deviceId), current: \(currentDeviceId ?? 0))")
-            return
-        }
-        if let device = AudioDeviceMonitor.getDefaultInputDevice() {
-            logger.info(
-                "Device change: \"\(device.name)\" (id:\(device.id), transport:\(device.transport), alive:\(device.isAlive)) — capturing:\(isCurrentlyCapturing)"
-            )
-        }
+        guard deviceId != recorder?.device.id else { return }
+        logger.info("Default microphone changed, capturing: \(isCurrentlyCapturing)")
         if isCurrentlyCapturing {
             await restartCaptureSession()
+        } else {
+            prepareRecorder()
         }
     }
 
-    private func handleCaptureRuntimeError() async {
-        guard currentStatus.hasLoadedModels else { return }
-        logger.error("Capture session reported a runtime error")
+    private func handleCaptureRuntimeError(_ error: String) async {
+        logger.error("Capture session reported a runtime error: \(error)")
         if isCurrentlyCapturing {
             await restartCaptureSession()
+        } else {
+            recorder = nil
+            prepareRecorder()
         }
     }
 
-    // MARK: - Clamshell fallback
+    // MARK: - Capture watch
 
     private func switchAwayFromBuiltInIfClamshell() {
         guard AudioDeviceMonitor.isClamshellClosed(),
@@ -729,36 +914,41 @@ actor SttActor {
         logger.info("Clamshell closed — switched from \"\(current.name)\" to \"\(external.name)\"")
     }
 
-    private func startClamshellCheck() {
-        clamshellCheckTask = Task { [weak self] in
-            while !Task.isCancelled {
+    private func startCaptureWatch() {
+        captureWatchTask = Task { [weak self] in
+            while true {
                 try? await Task.sleep(for: .seconds(2))
-                guard let self else { return }
-                guard await self.isCurrentlyCapturing else { return }
-                await self.switchAwayFromBuiltInIfClamshell()
+                guard let self, !Task.isCancelled else { return }
+                await self.checkRunningCapture()
             }
+        }
+    }
+
+    private func checkRunningCapture() async {
+        guard isCurrentlyCapturing else { return }
+        switchAwayFromBuiltInIfClamshell()
+        if let recorder, recorder.isRecording, recorder.silentFor > Self.silentMicrophoneLimit {
+            logger.error("\"\(recorder.device.name)\" stopped delivering audio")
+            await restartCaptureSession()
         }
     }
 
     private func restartCaptureSession() async {
         guard !isRestarting else {
-            logger.info("Restart skipped — already restarting")
             return
         }
-        guard isCurrentlyCapturing else {
-            logger.info("Restart skipped — capture is no longer active")
-            return
-        }
+        guard isCurrentlyCapturing else { return }
         isRestarting = true
         defer { isRestarting = false }
 
-        logger.info("Restarting capture session...")
+        logger.info("Restarting capture session")
         stopRecorder()
+        recorder = nil
 
         // A microphone that just connected can need a moment before it opens.
         for attempt in 1...Self.restartAttempts {
             try? await Task.sleep(for: .milliseconds(attempt == 1 ? 100 : 300))
-            guard isCurrentlyCapturing, recorder == nil else {
+            guard isCurrentlyCapturing, recorder?.isRecording != true else {
                 logger.info("Restart aborted — capture was stopped during delay")
                 return
             }
@@ -772,11 +962,14 @@ actor SttActor {
         }
 
         feedbackSoundPlayer.play(.captureRejected)
-        stopCapturing(reason: .userStop)
+        stopCapturing(reason: .microphoneLost)
         _ = refreshPermissionState()
     }
 
-    private func drainCapturedAudioForFinalization(reason: CaptureStopReason) -> FinalizedCaptureBatch? {
+    private func drainCapturedAudioForFinalization(
+        reason: CaptureStopReason,
+        stoppedAt: DispatchTime
+    ) -> FinalizedCaptureBatch? {
         let samples = capturedSamples
         capturedSamples = []
 
@@ -790,7 +983,12 @@ actor SttActor {
             return nil
         }
 
-        return FinalizedCaptureBatch(samples: samples, recognizer: recognizer, backend: modelBackend)
+        return FinalizedCaptureBatch(
+            samples: samples,
+            recognizer: recognizer,
+            backend: modelBackend,
+            stoppedAt: stoppedAt
+        )
     }
 
     /// Batches are typed in the order they were recorded, and a new capture can start while one is pending.
@@ -803,24 +1001,33 @@ actor SttActor {
     }
 
     private func processFinalization(_ batch: FinalizedCaptureBatch) async {
-        let durationSeconds = Double(batch.samples.count) / Double(Self.sampleRate)
-        logger.info(
-            "Transcribing captured batch: \(batch.samples.count) samples (~\(String(format: "%.2f", durationSeconds))s) on \(batch.backend.displayName)"
+        let startedAt = DispatchTime.now()
+        let audio = String(
+            format: "%.2f s of audio, loudness %.0f dB",
+            Double(batch.samples.count) / Double(HeardAudio.sampleRate),
+            HeardAudio.loudness(of: batch.samples)
         )
+        guard !HeardAudio.isOnlyRoomNoise(batch.samples) else {
+            logger.info("Nothing was said in \(audio)")
+            return
+        }
 
         do {
             let finalText = try await transcribe(batch)
-            logger.info("ASR batch returned \(finalText.count) chars")
+            let transcribedAt = DispatchTime.now()
             await commitTranscription(finalText)
+            logger.info(
+                "Transcribed \(audio), on \(batch.backend.displayName) in \(transcribedAt.milliseconds(since: startedAt)) ms: \(finalText.count) characters, done \(DispatchTime.now().milliseconds(since: batch.stoppedAt)) ms after stop"
+            )
         } catch {
-            logger.error("Batch transcription failed during user stop: \(error)")
+            logger.error("Transcription failed for \(audio): \(error)")
             feedbackSoundPlayer.play(.captureRejected)
         }
     }
 
     private func transcribe(_ batch: FinalizedCaptureBatch) async throws -> String {
-        // The recognizer rejects anything shorter than one second.
-        let padding = max(0, Self.sampleRate - batch.samples.count)
+        let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: HeardAudio.sampleRate)
+        let padding = max(0, minimum - batch.samples.count)
         let samples = batch.samples + [Float](repeating: 0, count: padding)
 
         if let transcribeCapturedSamples = environment.transcribeCapturedSamples {
@@ -829,7 +1036,8 @@ actor SttActor {
         guard let recognizer = batch.recognizer else {
             throw SttError.modelsNotLoaded
         }
-        return try await recognizer.transcribe(samples, source: .microphone).text
+        var decoderState = TdtDecoderState.make(decoderLayers: await recognizer.decoderLayerCount)
+        return try await recognizer.transcribe(samples, decoderState: &decoderState).text
     }
 
     #if DEBUG
@@ -838,7 +1046,7 @@ actor SttActor {
     }
 
     func finalizeCapturedAudioForTesting(reason: CaptureStopReason) async {
-        guard let finalizedBatch = drainCapturedAudioForFinalization(reason: reason) else { return }
+        guard let finalizedBatch = drainCapturedAudioForFinalization(reason: reason, stoppedAt: .now()) else { return }
         await processFinalization(finalizedBatch)
     }
 

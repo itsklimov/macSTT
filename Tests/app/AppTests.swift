@@ -246,3 +246,14 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     #expect(SparkleSupport.shouldPerformInitialUpdateCheck(automaticallyChecksForUpdates: true) == true)
     #expect(SparkleSupport.shouldPerformInitialUpdateCheck(automaticallyChecksForUpdates: false) == false)
 }
+
+@Test func appRunMarkerReportsARunThatNeverEnded() {
+    let suiteName = "macSTTTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    #expect(AppRunMarker.begin(defaults: defaults) == nil)
+    AppRunMarker.end(defaults: defaults)
+    #expect(AppRunMarker.begin(defaults: defaults, now: Date(timeIntervalSince1970: 0)) == nil)
+    #expect(AppRunMarker.begin(defaults: defaults)?.contains("1970-01-01T00:00:00Z") == true)
+}

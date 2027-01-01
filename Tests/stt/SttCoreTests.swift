@@ -5,7 +5,6 @@ import Testing
 private let testDefaultsKeys = [
     "stt.language",
     "stt.triggers",
-    "stt.mouseButton",
     "stt.pendingTranscript",
     "stt.accessibilityPrompted",
 ]
@@ -128,21 +127,46 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
     }
 }
 
-@Test func sttConfigMigratesLegacyMouseTrigger() {
+@Test func sttConfigDefaultsToControlOptionS() {
     withIsolatedDefaults { defaults in
-        let fallbackTriggers = SttConfig.load(defaults: defaults).triggers
-        defaults.set(4, forKey: "stt.mouseButton")
-
-        let loaded = SttConfig.load(defaults: defaults)
-
-        #expect(loaded.triggers == fallbackTriggers + [.mouseButton(4)])
-        #expect(defaults.object(forKey: "stt.mouseButton") == nil)
-        #expect(defaults.data(forKey: "stt.triggers") != nil)
+        #expect(SttConfig.load(defaults: defaults).triggers.map(\.displayName) == ["⌃⌥S"])
     }
+}
+
+@Test func heardAudioEndsAtThePressEvenWhenItWasHandledLater() {
+    let start = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+    var heard = HeardAudio()
+    let buffer = [Float](repeating: 0.5, count: 1_600)
+    for index in 0..<10 {
+        buffer.withUnsafeBufferPointer { heard.append($0, heardAt: start + Double(index) * 0.1) }
+    }
+
+    #expect(heard.start == start)
+    #expect(heard.trim(after: start + 2) == 0)
+    #expect(heard.samples.count == 16_000)
+
+    #expect(abs(heard.trim(after: start + 0.75) - 0.25) < 0.001)
+    #expect(heard.samples.count == 12_000)
+
+    _ = heard.trim(after: DispatchTime(uptimeNanoseconds: 1))
+    #expect(heard.samples.isEmpty)
+}
+
+@Test func onlyShortQuietRecordingsCountAsRoomNoise() {
+    let second = HeardAudio.sampleRate
+    let roomNoise = (0..<second).map { $0.isMultiple(of: 2) ? Float(0.003) : -0.003 }
+    let quietWord = [Float](repeating: 0.02, count: second / 10)
+
+    #expect(HeardAudio.isOnlyRoomNoise(roomNoise))
+    #expect(HeardAudio.isOnlyRoomNoise([]))
+    #expect(!HeardAudio.isOnlyRoomNoise(roomNoise + quietWord + roomNoise))
+    #expect(!HeardAudio.isOnlyRoomNoise(roomNoise + roomNoise + roomNoise + roomNoise))
 }
 
 @Test func captureStopReasonOnlyFinalizesOnExplicitStop() {
     #expect(CaptureStopReason.userStop.finalizesTranscript == true)
+    #expect(CaptureStopReason.microphoneLost.finalizesTranscript == true)
+    #expect(CaptureStopReason.permissionLost.finalizesTranscript == false)
     #expect(CaptureStopReason.shutdown.finalizesTranscript == false)
     #expect(CaptureStopReason.languageSwitch.finalizesTranscript == false)
 }
@@ -175,11 +199,11 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
 
 @Test func sttStatusPresentationFormatsDownloadProgress() {
     let presentation = SttStatus.preparing(
-        .downloadingModels(language: .english, completedFiles: 2, totalFiles: 5)
+        .downloadingModels(language: .english, percent: 36)
     ).presentation
 
     #expect(presentation.title == "Downloading Models")
-    #expect(presentation.detail == "English model • 2/5 files")
+    #expect(presentation.detail == "English model")
     #expect(presentation.progressPercent == 36)
     #expect(presentation.showsProgress == true)
     #expect(presentation.isProgressIndeterminate == false)
@@ -245,7 +269,7 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
         )
     )
 
-    let result = await actor.toggleCaptureFromTrigger()
+    let result = await actor.toggleCapture()
 
     #expect(result == .blockedByPermissions)
     #expect(await actor.isCurrentlyCapturing == false)
@@ -330,12 +354,12 @@ private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrow
         )
     )
 
-    await actor.appendCapturedSamplesForTesting(Array(repeating: 0.25, count: 15_999))
+    await actor.appendCapturedSamplesForTesting(Array(repeating: 0.25, count: 4_000))
     await actor.finalizeCapturedAudioForTesting(reason: .userStop)
 
     let transcription = await transcriptionBox.snapshot()
     #expect(transcription.callCount == 1)
-    #expect(transcription.lastSampleCount == 16_000)
+    #expect(transcription.lastSampleCount == 4_800)
     #expect(environmentBox.typedTextsSnapshot() == ["Short transcript"])
     #expect(await actor.currentPendingTranscript == nil)
 }

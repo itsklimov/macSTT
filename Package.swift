@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
 
@@ -6,10 +6,9 @@ let package = Package(
     name: "macSTT",
     platforms: [.macOS(.v15)],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-log.git", from: "1.11.0"),
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.13.5"),
-        .package(url: "https://github.com/sindresorhus/KeyboardShortcuts.git", from: "2.4.0"),
-        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.9.1"),
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.8", traits: []),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.11.2"),
     ],
     targets: [
         .executableTarget(
@@ -17,7 +16,6 @@ let package = Package(
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
-                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             path: "Sources/macSTT",

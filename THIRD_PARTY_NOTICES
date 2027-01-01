@@ -9,32 +9,25 @@ Dependency inventory
 --------------------
 
 1. apple/swift-log
-   - Version: 1.11.0
-   - Revision: 8c0f217f01000dd30f60d6e536569ad4e74291f9
+   - Version: 1.18.0
+   - Revision: a8e21d20ba39cdcbd148faf0ea78c7c28206449c
    - Repository: https://github.com/apple/swift-log
    - Upstream files:
      - LICENSE.txt
      - NOTICE.txt
 
 2. FluidInference/FluidAudio
-   - Version: 0.13.5
-   - Revision: 6c40eca4310efffe80e723f1e628f6cf76d3feaf
+   - Version: 0.18.8
+   - Revision: 7e73ea3099706a21cf06e478c4440d1e9cdd0830
    - Repository: https://github.com/FluidInference/FluidAudio
    - Upstream files:
      - LICENSE
      - ThirdPartyLicenses/fastcluster-LICENSE.md
      - ThirdPartyLicenses/vbx-LICENSE.md
 
-3. sindresorhus/KeyboardShortcuts
-   - Version: 2.4.0
-   - Revision: 1aef85578fdd4f9eaeeb8d53b7b4fc31bf08fe27
-   - Repository: https://github.com/sindresorhus/KeyboardShortcuts
-   - Upstream files:
-     - license
-
-4. sparkle-project/Sparkle
-   - Version: 2.9.1
-   - Revision: 066e75a8b3e99962685d6a90cdd5293ebffd9261
+3. sparkle-project/Sparkle
+   - Version: 2.11.2
+   - Revision: 436ee087635f9632a2337e3f8ad0d91a6daeff65
    - Repository: https://github.com/sparkle-project/Sparkle
    - Upstream files:
      - LICENSE
@@ -44,8 +37,9 @@ and source pointers for this distribution.
 
 ===============================================================================
 apple/swift-log/LICENSE.txt
-Source: https://raw.githubusercontent.com/apple/swift-log/8c0f217f01000dd30f60d6e536569ad4e74291f9/LICENSE.txt
+Source: https://raw.githubusercontent.com/apple/swift-log/a8e21d20ba39cdcbd148faf0ea78c7c28206449c/LICENSE.txt
 ===============================================================================
+
 
                                  Apache License
                            Version 2.0, January 2004
@@ -251,8 +245,9 @@ Source: https://raw.githubusercontent.com/apple/swift-log/8c0f217f01000dd30f60d6
 
 ===============================================================================
 apple/swift-log/NOTICE.txt
-Source: https://raw.githubusercontent.com/apple/swift-log/8c0f217f01000dd30f60d6e536569ad4e74291f9/NOTICE.txt
+Source: https://raw.githubusercontent.com/apple/swift-log/a8e21d20ba39cdcbd148faf0ea78c7c28206449c/NOTICE.txt
 ===============================================================================
+
 
                             The SwiftLog Project
                             ========================
@@ -291,7 +286,7 @@ scripts from SwiftNIO.
 
 ===============================================================================
 FluidInference/FluidAudio/LICENSE
-Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/6c40eca4310efffe80e723f1e628f6cf76d3feaf/LICENSE
+Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/7e73ea3099706a21cf06e478c4440d1e9cdd0830/LICENSE
 ===============================================================================
 
                                  Apache License
@@ -498,7 +493,7 @@ Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/6c40eca4310e
 
 ===============================================================================
 FluidInference/FluidAudio/ThirdPartyLicenses/fastcluster-LICENSE.md
-Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/6c40eca4310efffe80e723f1e628f6cf76d3feaf/ThirdPartyLicenses/fastcluster-LICENSE.md
+Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/7e73ea3099706a21cf06e478c4440d1e9cdd0830/ThirdPartyLicenses/fastcluster-LICENSE.md
 ===============================================================================
 
 Copyright:
@@ -515,7 +510,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 ===============================================================================
 FluidInference/FluidAudio/ThirdPartyLicenses/vbx-LICENSE.md
-Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/6c40eca4310efffe80e723f1e628f6cf76d3feaf/ThirdPartyLicenses/vbx-LICENSE.md
+Source: https://raw.githubusercontent.com/FluidInference/FluidAudio/7e73ea3099706a21cf06e478c4440d1e9cdd0830/ThirdPartyLicenses/vbx-LICENSE.md
 ===============================================================================
 
                                  Apache License
@@ -721,23 +716,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ===============================================================================
-sindresorhus/KeyboardShortcuts/license
-Source: https://raw.githubusercontent.com/sindresorhus/KeyboardShortcuts/1aef85578fdd4f9eaeeb8d53b7b4fc31bf08fe27/license
-===============================================================================
-
-MIT License
-
-Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-===============================================================================
 sparkle-project/Sparkle/LICENSE
-Source: https://raw.githubusercontent.com/sparkle-project/Sparkle/066e75a8b3e99962685d6a90cdd5293ebffd9261/LICENSE
+Source: https://raw.githubusercontent.com/sparkle-project/Sparkle/436ee087635f9632a2337e3f8ad0d91a6daeff65/LICENSE
 ===============================================================================
 
 Copyright (c) 2006-2013 Andy Matuschak.
@@ -776,7 +756,7 @@ Copyright 2003-2005 Colin Percival
 All rights reserved
 
 Redistribution and use in source and binary forms, with or without
-modification, are permitted providing that the following conditions
+modification, are permitted providing that the following conditions 
 are met:
 1. Redistributions of source code must retain the above copyright
    notice, this list of conditions and the following disclaimer.

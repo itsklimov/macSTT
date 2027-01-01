@@ -403,7 +403,6 @@ private func halPropertyListener(
     let logger = notifier.logger
 
     if let device = AudioDeviceMonitor.getDefaultInputDevice() {
-        logger.info("Default input changed to \"\(device.name)\"")
         notifier.continuation.yield(device.id)
     } else {
         logger.warning("Default input changed, but no default input device is available")

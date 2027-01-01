@@ -302,6 +302,22 @@ enum AppRelauncher {
     }
 }
 
+/// Remembers that a run is in progress, so a crash or a kill shows up in the log of the next one.
+enum AppRunMarker {
+    private static let key = "app.unfinishedRun"
+
+    /// Returns the previous run when it never reached `end`.
+    static func begin(defaults: UserDefaults = .standard, now: Date = Date()) -> String? {
+        let unfinishedRun = defaults.string(forKey: key)
+        defaults.set("started \(now.ISO8601Format()), pid \(ProcessInfo.processInfo.processIdentifier)", forKey: key)
+        return unfinishedRun
+    }
+
+    static func end(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+}
+
 enum AppActivationPolicy {
     @MainActor
     static func target(settingsWindowVisible: Bool, sparkleUpdateSessionActive: Bool) -> NSApplication.ActivationPolicy {
@@ -398,6 +414,24 @@ final class SparkleUserDriverDelegateProxy: NSObject, SPUStandardUserDriverDeleg
     }
 }
 
+private final class SparkleLog: NSObject, SPUUpdaterDelegate {
+    private let logger = Logger(label: "com.wixfi.stt.updates")
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        logger.info("Update \(item.displayVersionString) found")
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        logger.info("Installing update \(item.displayVersionString)")
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        // Sparkle also reports "already up to date" here.
+        guard (error as NSError).code != Int(SUError.noUpdateError.rawValue) else { return }
+        logger.error("Update failed: \(error)")
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sttActor: SttActor?
@@ -407,15 +441,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionObserverTask: Task<Void, Never>?
     private var permissionRelaunchPromptShown = false
     private var sparkleUpdateSessionActive = false
+    private var latencyActivity: NSObjectProtocol?
 
     private let logger = Logger(label: "com.wixfi.stt.app")
+    private let sparkleLog = SparkleLog()
     private lazy var sparkleUserDriverDelegate = SparkleUserDriverDelegateProxy(appDelegate: self)
     private lazy var updaterController = SparkleSupport.makeUpdaterController(
-        updaterDelegate: nil,
+        updaterDelegate: sparkleLog,
         userDriverDelegate: sparkleUserDriverDelegate
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        logLaunch()
+        observeSleep()
+        // App Nap would slow the process down between captures.
+        latencyActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "A capture has to start the moment the trigger is pressed"
+        )
         SparkleSupport.performInitialUpdateCheckIfNeeded(updaterController)
         setupMainMenu()
         setupApplication()
@@ -423,7 +466,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentSettingsIfNeededOnLaunch()
 
         logger.info("Sparkle updater \(self.updaterController == nil ? "disabled" : "enabled") for this build")
-        logger.info("macSTT launched")
+    }
+
+    private func logLaunch() {
+        let options = AppAboutPanel.options()
+        let process = ProcessInfo.processInfo
+        logger.info(
+            "Launched macSTT \(options[.applicationVersion] ?? "?") (\(options[.version] ?? "?")), pid \(process.processIdentifier), macOS \(process.operatingSystemVersionString), \(process.activeProcessorCount) cores, \(process.physicalMemory >> 30) GB"
+        )
+        if let unfinishedRun = AppRunMarker.begin() {
+            logger.error("The previous run did not quit normally: \(unfinishedRun)")
+        }
+    }
+
+    private func observeSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(workspaceWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(workspaceDidWake), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc private func workspaceWillSleep() {
+        logger.info("Mac is going to sleep")
+    }
+
+    @objc private func workspaceDidWake() {
+        logger.info("Mac woke up")
+        guard let actor = sttActor else { return }
+        Task { await actor.handleWake() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -445,11 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionObserverTask = nil
         statusItemController?.shutdown()
         stopTriggerMonitor()
-        guard let actor = sttActor else { return }
-        sttActor = nil
-        Task {
-            await actor.shutdown()
-        }
+        AppRunMarker.end()
+        logger.info("Quit")
+        LogFile.shared.flush()
     }
 
     private func setupApplication() {
@@ -549,13 +616,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard let actor = sttActor else { return }
 
-        let monitor = TriggerMonitor(triggers: config.triggers) { [weak self, actor] in
-            Task(priority: .userInitiated) { [weak self, actor] in
-                let result = await actor.toggleCaptureFromTrigger()
-                guard result == .blockedByPermissions else { return }
-                await MainActor.run { [weak self] in
-                    self?.openSettings()
-                }
+        let monitor = TriggerMonitor(triggers: config.triggers) { [weak self, actor] pressedAt in
+            actor.handleTrigger(pressedAt: pressedAt) {
+                Task { @MainActor in self?.openSettings() }
             }
         }
         _ = monitor.start()
@@ -605,10 +668,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The monitor is kept, because its callback can still be running on the trigger thread.
     private func stopTriggerMonitor() {
         triggerMonitor?.setEnabled(false)
         triggerMonitor?.stop()
-        triggerMonitor = nil
     }
 
     private func handleSttConfigChange(_ config: SttConfig) {

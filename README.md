@@ -59,7 +59,9 @@ Features like `Launch at Login` require a bundled `.app`; in dev mode the contro
 ## Runtime Notes
 
 - Model status is shown in Settings as `Initializing`, `Checking Models`, `Downloading Models`, `Loading Models`, `Ready`, or `Error`.
-- Models are stored under `~/Library/Application Support/macSTT/Models`.
+- Models are stored under `~/Library/Application Support/macSTT/Models`. A failed download repeats on its own and continues where it stopped.
+- A recording starts and ends at the moment you press the trigger, even when the Mac is busy.
+- Logs are kept for six months in `~/Library/Logs/macSTT`, one file per month. They hold timings, devices, and errors, never what you said.
 - The app needs microphone permission for capture.
 - The app needs Accessibility permission to type transcriptions into other apps.
 
